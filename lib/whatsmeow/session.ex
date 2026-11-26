@@ -644,8 +644,10 @@ defmodule Whatsmeow.Session do
     {:reply, :ok, %{state | pair_code: hello}}
   end
 
+  # `:pairing` too: an unlinked device asks for a pair code (link_code_companion_reg)
+  # while the QR refs are flowing, exactly as upstream Go's PairPhone does.
   def handle_call({:send_iq, iq, caller_pid, ref}, _from, %__MODULE__{status: status} = state)
-      when status in [:connected, :authenticated] do
+      when status in [:connected, :authenticated, :pairing] do
     id = Binary.Node.attr(iq, "id")
     xmlns = Binary.Node.attr(iq, "xmlns")
     iq_type = Binary.Node.attr(iq, "type")
