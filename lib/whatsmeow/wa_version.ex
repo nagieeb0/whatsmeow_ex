@@ -50,7 +50,7 @@ defmodule Whatsmeow.WAVersion do
   alias Whatsmeow.Transport.WebSocket.Mint, as: MintWS
 
   @cache_key {:whatsmeow_ex, :wa_version}
-  @default_version {2, 3000, 1_038_839_325}
+  @default_version {2, 3000, 1_054_751_086}
 
   # Matches the embedded `"client_revision":NNNNN,` field in the served HTML.
   @client_revision_regex ~r/"client_revision":(\d+),/
