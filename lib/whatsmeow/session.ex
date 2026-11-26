@@ -756,6 +756,7 @@ defmodule Whatsmeow.Session do
 
     Logger.info("[whatsmeow] connecting", device_id: state.device_id)
     state = %{state | status: :connecting}
+    _ = refresh_version_before_pairing(state)
 
     with {:ok, conn} <- state.transport.connect(state.transport_opts),
          state = %{state | status: :handshaking, transport_conn: conn},
@@ -2668,6 +2669,31 @@ defmodule Whatsmeow.Session do
       |> handle_disconnect({:stream_error, reason})
       |> Map.put(:status, :stopping)
     end
+  end
+
+  # A device that has never paired sends a *registration* payload, and an
+  # outdated version there gets no pair code at all — the relink of
+  # 2026-11-26 timed out with nothing, on a pin a month old because the page
+  # it is scraped from had started answering 302. So before a pairing
+  # handshake the pin is refreshed when it is older than a day (bounded:
+  # `WAVersion.ensure_fresh/1`, 15 s whatever the sources do). Logged-in
+  # devices are left alone: they reconnect on every deploy and the
+  # `Refresher` keeps them current.
+  defp refresh_version_before_pairing(%__MODULE__{device: device}) do
+    if refresh_before_pairing?() and not Whatsmeow.ClientPayload.paired?(device.jid) do
+      Whatsmeow.WAVersion.ensure_fresh(max_age_ms: :timer.hours(24), timeout: 10_000)
+    end
+  end
+
+  # On wherever the `Refresher` is (production, dev); off in tests, which
+  # must not reach web.whatsapp.com. `config :whatsmeow_ex, Whatsmeow.WAVersion,
+  # refresh_before_pairing?: …` says otherwise.
+  defp refresh_before_pairing? do
+    Application.get_env(:whatsmeow_ex, Whatsmeow.WAVersion, [])
+    |> Keyword.get_lazy(:refresh_before_pairing?, fn ->
+      Application.get_env(:whatsmeow_ex, Whatsmeow.WAVersion.Refresher, [])
+      |> Keyword.get(:enabled?, false)
+    end)
   end
 
   # **A refresh that changed nothing used to report success.**

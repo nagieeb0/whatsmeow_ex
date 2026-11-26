@@ -2,7 +2,8 @@ defmodule Whatsmeow.WAVersion.Refresher do
   @moduledoc """
   Periodic `Whatsmeow.WAVersion.refresh/1` driver.
 
-  Boot-time + hourly scrape of `web.whatsapp.com` to keep the cached
+  Boot-time + hourly refresh (`web.whatsapp.com`, then the fallback sources
+  `Whatsmeow.WAVersion.sources/0` lists) to keep the cached
   `client_revision` fresh. WhatsApp ships a new revision roughly weekly;
   if our `ClientPayload.userAgent.appVersion` drifts more than a couple
   of revisions, the server replies `<stream:error code="500">` and we
@@ -43,7 +44,7 @@ defmodule Whatsmeow.WAVersion.Refresher do
   @doc "Force an out-of-band refresh. Returns `{:ok, version}` or `{:error, reason}`."
   @spec refresh_now(GenServer.server()) :: {:ok, tuple()} | {:error, term()}
   def refresh_now(server \\ __MODULE__),
-    do: GenServer.call(server, :refresh_now, :timer.seconds(30))
+    do: GenServer.call(server, :refresh_now, :timer.minutes(10))
 
   @impl GenServer
   def init(opts) do
@@ -87,8 +88,8 @@ defmodule Whatsmeow.WAVersion.Refresher do
   # hour. Retry a few times with a short backoff before giving up.
   defp refresh_with_retries(opts, attempts_left) when attempts_left > 0 do
     case Whatsmeow.WAVersion.refresh(opts) do
-      {:ok, version} = ok ->
-        Logger.info("[wa_version] refreshed → #{format_version(version)}")
+      # `WAVersion.refresh/1` logs the source that answered and old -> new.
+      {:ok, _version} = ok ->
         ok
 
       {:error, reason} when attempts_left > 1 ->
@@ -100,8 +101,9 @@ defmodule Whatsmeow.WAVersion.Refresher do
         Process.sleep(@retry_backoff_ms)
         refresh_with_retries(opts, attempts_left - 1)
 
-      {:error, reason} = err ->
-        Logger.warning("[wa_version] refresh giving up: #{inspect(reason)}")
+      # Every source failed on every attempt: `refresh/1` has logged each one as
+      # an error and counted it in `WAVersion.status/0`.
+      {:error, _reason} = err ->
         err
     end
   end
@@ -122,6 +124,4 @@ defmodule Whatsmeow.WAVersion.Refresher do
       proxy: Keyword.get(opts, :proxy, Keyword.get(env, :proxy))
     }
   end
-
-  defp format_version({a, b, c}), do: "#{a}.#{b}.#{c}"
 end
