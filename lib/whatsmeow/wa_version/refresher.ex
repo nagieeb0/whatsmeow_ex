@@ -26,6 +26,8 @@ defmodule Whatsmeow.WAVersion.Refresher do
   require Logger
 
   @default_interval :timer.hours(1)
+  # Decided at compile time: Mix is not there at runtime in a release.
+  @enabled_by_default Mix.env() != :test
   # Jitter the periodic refresh so a fleet of nodes doesn't synchronise scrapes.
   @max_jitter_ms :timer.minutes(5)
   # WAVersion.refresh/1 defaults to 15s — too tight on slow links / TLS
@@ -58,10 +60,13 @@ defmodule Whatsmeow.WAVersion.Refresher do
     }
 
     if state.enabled? do
-      send(self(), :refresh)
+      # The first fetch blocks boot (5 s at most): sessions start after the app, and one that
+      # connected on the retired built-in version would be closed silently until a 405 came.
+      _ = Whatsmeow.WAVersion.refresh(timeout: 5_000)
+      {:ok, schedule_next(state)}
+    else
+      {:ok, state}
     end
-
-    {:ok, state}
   end
 
   @impl GenServer
@@ -118,7 +123,9 @@ defmodule Whatsmeow.WAVersion.Refresher do
     env = Application.get_env(:whatsmeow_ex, __MODULE__, [])
 
     %{
-      enabled?: Keyword.get(opts, :enabled?, Keyword.get(env, :enabled?, false)),
+      # On unless a host turns it off (tests do): off, every boot starts on the built-in version,
+      # which WhatsApp closes on silently until one 405 triggers a refresh, minutes of backoff later.
+      enabled?: Keyword.get(opts, :enabled?, Keyword.get(env, :enabled?, @enabled_by_default)),
       interval_ms:
         Keyword.get(opts, :interval_ms, Keyword.get(env, :interval_ms, @default_interval)),
       proxy: Keyword.get(opts, :proxy, Keyword.get(env, :proxy))

@@ -2661,6 +2661,11 @@ defmodule Whatsmeow.Session do
   #
   # `device_removed` and `replaced` are terminal in the same sense `on_failure/2`
   # means it: stop, and let the restart policy keep us stopped.
+  # 515 is a request, not a fault: the backoff counter (grown by every QR rotation while waiting
+  # for a scan) starts over, so the reconnect after a pair comes in about a second, not ~30.
+  defp act_on_stream_error(state, :auto_reconnect_515 = reason),
+    do: handle_disconnect(%{state | reconnect_attempts: 0}, {:stream_error, reason})
+
   defp act_on_stream_error(state, reason) do
     if ConnectionEvents.should_reconnect?(reason) do
       handle_disconnect(state, {:stream_error, reason})
@@ -3442,8 +3447,11 @@ defmodule Whatsmeow.Session do
 
   # --- store + helpers -----------------------------------------------------
 
+  # Postgres needs its Repo up; any other store (DETS) persists on its own. Gating every store
+  # on the Repo skipped the pairing write in DETS mode, so each restart asked for a new QR.
   defp maybe_persist_device(%Device{} = device) do
-    if Code.ensure_loaded?(Whatsmeow.Repo) and Process.whereis(Whatsmeow.Repo) do
+    if Whatsmeow.Store.impl() != Whatsmeow.Store.Postgres or
+         (Code.ensure_loaded?(Whatsmeow.Repo) and Process.whereis(Whatsmeow.Repo)) do
       do_persist_device(device)
     else
       :skipped
