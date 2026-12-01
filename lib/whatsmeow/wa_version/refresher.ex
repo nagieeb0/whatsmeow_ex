@@ -59,10 +59,13 @@ defmodule Whatsmeow.WAVersion.Refresher do
     }
 
     if state.enabled? do
-      send(self(), :refresh)
+      # The first fetch blocks boot (5 s at most): sessions start after the app, and one that
+      # connected on the retired built-in version would be closed silently until a 405 came.
+      _ = Whatsmeow.WAVersion.refresh(timeout: 5_000)
+      {:ok, schedule_next(state)}
+    else
+      {:ok, state}
     end
-
-    {:ok, state}
   end
 
   @impl GenServer
