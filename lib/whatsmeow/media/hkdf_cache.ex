@@ -34,13 +34,17 @@ defmodule Whatsmeow.Media.HKDFCache do
         nil
 
       _ ->
-        case :ets.lookup(@table, {media_key, info}) do
-          [{_, bytes, expires_at}] ->
-            if System.monotonic_time(:millisecond) < expires_at, do: bytes, else: nil
+        lookup_fresh(media_key, info)
+    end
+  end
 
-          _ ->
-            nil
-        end
+  defp lookup_fresh(media_key, info) do
+    case :ets.lookup(@table, {media_key, info}) do
+      [{_, bytes, expires_at}] ->
+        if System.monotonic_time(:millisecond) < expires_at, do: bytes, else: nil
+
+      _ ->
+        nil
     end
   end
 

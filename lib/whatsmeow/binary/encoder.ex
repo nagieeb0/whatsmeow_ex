@@ -81,12 +81,17 @@ defmodule Whatsmeow.Binary.Encoder do
             <<@dict0 + dict, idx>>
 
           :error ->
-            cond do
-              validate_nibble(s) -> pack(s, :nibble)
-              validate_hex(s) -> pack(s, :hex)
-              true -> write_string_raw(s)
-            end
+            write_untokenized(s)
         end
+    end
+  end
+
+  # Not in either token dictionary: packed when the alphabet allows, raw otherwise.
+  defp write_untokenized(s) do
+    cond do
+      validate_nibble(s) -> pack(s, :nibble)
+      validate_hex(s) -> pack(s, :hex)
+      true -> write_string_raw(s)
     end
   end
 

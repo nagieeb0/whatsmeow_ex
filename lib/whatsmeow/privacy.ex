@@ -304,27 +304,24 @@ defmodule Whatsmeow.Privacy do
     jids =
       list_node
       |> Node.children()
-      |> Enum.flat_map(fn child ->
-        case Node.attr(child, "jid") do
-          %JID{} = j ->
-            [j]
-
-          s when is_binary(s) ->
-            case JID.parse(s) do
-              {:ok, j} -> [j]
-              _ -> []
-            end
-
-          _ ->
-            []
-        end
-      end)
+      |> Enum.flat_map(&blocked_jid(Node.attr(&1, "jid")))
 
     %Blocklist{
       dhash: Node.attr(list_node, "dhash"),
       jids: jids
     }
   end
+
+  defp blocked_jid(%JID{} = j), do: [j]
+
+  defp blocked_jid(s) when is_binary(s) do
+    case JID.parse(s) do
+      {:ok, j} -> [j]
+      _ -> []
+    end
+  end
+
+  defp blocked_jid(_), do: []
 
   # --- Setting name/value coercion ------------------------------------------
 

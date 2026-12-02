@@ -39,26 +39,28 @@ defmodule Whatsmeow.Binary.Decoder do
     with {:ok, size, bin} <- read_int_be(bin, 1),
          {:ok, list_size, bin} <- read_list_size(size, bin),
          {:ok, raw_tag, bin} <- read_value(bin, true) do
-      cond do
-        list_size == 0 ->
-          {:error, :invalid_node}
+      build_node(list_size, raw_tag, bin)
+    end
+  end
 
-        not is_binary(raw_tag) or raw_tag == "" ->
-          {:error, :invalid_node}
+  defp build_node(0, _raw_tag, _bin), do: {:error, :invalid_node}
 
-        true ->
-          attr_count = div(list_size - 1, 2)
+  defp build_node(_list_size, raw_tag, _bin) when not is_binary(raw_tag) or raw_tag == "",
+    do: {:error, :invalid_node}
 
-          with {:ok, attrs, bin} <- read_attributes(bin, attr_count) do
-            if rem(list_size, 2) == 1 do
-              {:ok, %Node{tag: raw_tag, attrs: attrs, content: nil}, bin}
-            else
-              with {:ok, content, bin} <- read_value(bin, false) do
-                {:ok, %Node{tag: raw_tag, attrs: attrs, content: content}, bin}
-              end
-            end
-          end
-      end
+  defp build_node(list_size, raw_tag, bin) do
+    with {:ok, attrs, bin} <- read_attributes(bin, div(list_size - 1, 2)) do
+      read_content(raw_tag, attrs, bin, rem(list_size, 2) == 1)
+    end
+  end
+
+  # An odd list size means tag + attribute pairs only: the node has no content.
+  defp read_content(tag, attrs, bin, true = _no_content?),
+    do: {:ok, %Node{tag: tag, attrs: attrs, content: nil}, bin}
+
+  defp read_content(tag, attrs, bin, false) do
+    with {:ok, content, bin} <- read_value(bin, false) do
+      {:ok, %Node{tag: tag, attrs: attrs, content: content}, bin}
     end
   end
 
@@ -163,10 +165,7 @@ defmodule Whatsmeow.Binary.Decoder do
     Enum.reduce_while(1..n, {:ok, %{}, bin}, fn _, {:ok, acc, bin} ->
       case read_value(bin, true) do
         {:ok, key, bin} when is_binary(key) ->
-          case read_value(bin, true) do
-            {:ok, val, bin} -> {:cont, {:ok, Map.put(acc, key, val), bin}}
-            err -> {:halt, err}
-          end
+          put_attr_value(acc, key, bin)
 
         {:ok, _non_string, _bin} ->
           {:halt, {:error, :non_string_attr_key}}
@@ -175,6 +174,13 @@ defmodule Whatsmeow.Binary.Decoder do
           {:halt, err}
       end
     end)
+  end
+
+  defp put_attr_value(acc, key, bin) do
+    case read_value(bin, true) do
+      {:ok, val, bin} -> {:cont, {:ok, Map.put(acc, key, val), bin}}
+      err -> {:halt, err}
+    end
   end
 
   # ---- JIDs ----------------------------------------------------------------
@@ -246,26 +252,25 @@ defmodule Whatsmeow.Binary.Decoder do
     has_trailing? = Bitwise.bsr(start, 7) == 1
 
     case read_raw(rest, n_pairs) do
-      {:ok, data, rest} ->
-        case unpack_pairs(data, mode, []) do
-          {:ok, str} ->
-            str =
-              if has_trailing? and byte_size(str) > 0,
-                do: binary_part(str, 0, byte_size(str) - 1),
-                else: str
-
-            {:ok, str, rest}
-
-          err ->
-            err
-        end
-
-      err ->
-        err
+      {:ok, data, rest} -> unpack_packed(data, mode, has_trailing?, rest)
+      err -> err
     end
   end
 
   defp read_packed(_, _), do: {:error, :eof}
+
+  defp unpack_packed(data, mode, has_trailing?, rest) do
+    case unpack_pairs(data, mode, []) do
+      {:ok, str} -> {:ok, drop_trailing_nibble(str, has_trailing?), rest}
+      err -> err
+    end
+  end
+
+  # The high bit of the start byte says the last nibble is padding.
+  defp drop_trailing_nibble(str, true) when byte_size(str) > 0,
+    do: binary_part(str, 0, byte_size(str) - 1)
+
+  defp drop_trailing_nibble(str, _has_trailing?), do: str
 
   defp unpack_pairs(<<>>, _mode, acc), do: {:ok, IO.iodata_to_binary(Enum.reverse(acc))}
 

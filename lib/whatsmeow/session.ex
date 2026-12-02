@@ -1539,23 +1539,17 @@ defmodule Whatsmeow.Session do
     # diagnostics impossible (IQ responses got lost here without anyone
     # seeing which tag was on the wire).
     Logger.debug(
-      fn ->
-        attrs_preview =
-          case node do
-            %Binary.Node{attrs: %{} = a} ->
-              a |> Enum.take(5) |> Enum.map_join(",", fn {k, v} -> "#{k}=#{inspect(v)}" end)
-
-            _ ->
-              ""
-          end
-
-        "[whatsmeow] unhandled inbound tag=#{tag} attrs=#{attrs_preview}"
-      end,
+      fn -> "[whatsmeow] unhandled inbound tag=#{tag} attrs=#{attrs_preview(node)}" end,
       device_id: state.device_id
     )
 
     state
   end
+
+  defp attrs_preview(%Binary.Node{attrs: %{} = a}),
+    do: a |> Enum.take(5) |> Enum.map_join(",", fn {k, v} -> "#{k}=#{inspect(v)}" end)
+
+  defp attrs_preview(_node), do: ""
 
   # --- <message> dispatch ---------------------------------------------------
 
@@ -1590,100 +1584,7 @@ defmodule Whatsmeow.Session do
         ack = Whatsmeow.Receipt.build_ack(msg)
         {:ok, state} = do_send_node(state, ack) |> ok_or_keep(state)
 
-        case try_decrypt_and_broadcast(state, msg, info) do
-          :ok ->
-            # Always send the delivery receipt (double grey tick). The
-            # READ receipt (double blue tick — "seen") is gated by the
-            # host application via `:send_read_receipts` config. Hosts
-            # that want the same privacy semantics as WhatsApp's
-            # "Read receipts: off" setting can disable it without
-            # affecting delivery confirmations.
-            delivery = Whatsmeow.Receipt.build_delivery_receipt(msg, from_me?: info.is_from_me?)
-            {:ok, state2} = do_send_node(state, delivery) |> ok_or_keep(state)
-
-            # Never "read" our own messages: Go sends no read receipt for them, and one for a
-            # message our phone sent tells the server we read what we wrote.
-            state3 =
-              if Application.get_env(:whatsmeow_ex, :send_read_receipts, true) and
-                   not info.is_from_me? do
-                read = Whatsmeow.Receipt.build_read_receipt(msg)
-                {:ok, s} = do_send_node(state2, read) |> ok_or_keep(state2)
-                s
-              else
-                state2
-              end
-
-            state3
-
-          {:retry, reason} ->
-            # Signal-level decrypt failure. Mirrors Go's `sendRetryReceipt`
-            # (`whatsmeow-main/retry.go:465`):
-            #
-            #   • Track the retry count per message id. After 5 attempts
-            #     give up (peer's client is broken / message lost).
-            #   • count == 1 → JUST `<retry/>` + `<registration/>`. No
-            #     `<keys>` block. Go also fires `requestMessageFromPhone`
-            #     here, asking the peer's PRIMARY device to re-send via
-            #     the multi-device fanout path. We skip that for now —
-            #     it requires the peer's app-state to be in sync.
-            #   • count >= 2 → INCLUDE `<keys>` so the peer can do a
-            #     fresh X3DH against our identity.
-            #
-            # The old code sent `count: 1` AND keys on every retry,
-            # which the peer's libsignal apparently silently ignored —
-            # they kept replaying the same stale ciphertext forever
-            # because they never got "permission" to drop their session.
-            msg_id = Whatsmeow.Binary.Node.attr(msg, "id")
-            count = bump_retry_count(msg_id)
-
-            if count > 5 do
-              Logger.warning(
-                "[whatsmeow] retry receipt cap reached id=#{msg_id} — abandoning",
-                device_id: state.device_id
-              )
-
-              state
-            else
-              keys =
-                if count >= 2,
-                  do: build_retry_keys_tuple(state.device),
-                  else: nil
-
-              Logger.debug(
-                "[whatsmeow] sending retry receipt count=#{count} reason=#{inspect(reason)} id=#{msg_id}"
-              )
-
-              retry =
-                Whatsmeow.Receipt.build_retry_receipt(msg,
-                  count: count,
-                  # Coerce a missing registration_id to 0 — happens in
-                  # test fixtures and on a not-yet-fully-paired device.
-                  # `build_retry_receipt/2` documents `0` as the default
-                  # already; we just enforce it here so a nil from an
-                  # unfinished `%Device{}` doesn't blow the binary cons.
-                  registration_id: state.device.registration_id || 0,
-                  keys: keys
-                )
-
-              {:ok, state2} = do_send_node(state, retry) |> ok_or_keep(state)
-
-              # On first failure, ALSO ask our primary phone to
-              # re-forward the message via `PEER_DATA_OPERATION_REQUEST`.
-              # The retry-receipt asks the SENDER to re-encrypt; this
-              # peer-message asks OUR OWN primary phone to re-forward
-              # the message it already has decrypted in its history.
-              # Either path can recover the missed message — fire both
-              # so we maximise chances of getting the content.
-              # Mirrors Go's `delayedRequestMessageFromPhone`
-              # (`whatsmeow-main/retry.go:417`).
-              if count == 1, do: request_message_from_phone(state2, info)
-
-              state2
-            end
-
-          :no_decrypt ->
-            state
-        end
+        after_decrypt(try_decrypt_and_broadcast(state, msg, info), state, msg, info)
 
       {:error, reason} ->
         # Telemetry as well as a log line: this is the one branch that consumes
@@ -1707,6 +1608,102 @@ defmodule Whatsmeow.Session do
     end
   end
 
+  # What follows a decrypt attempt: receipts on success, a retry receipt on a
+  # Signal failure, nothing when an UndecryptableMessage was surfaced instead.
+  defp after_decrypt(:ok, state, msg, info) do
+    # Always send the delivery receipt (double grey tick). The
+    # READ receipt (double blue tick — "seen") is gated by the
+    # host application via `:send_read_receipts` config. Hosts
+    # that want the same privacy semantics as WhatsApp's
+    # "Read receipts: off" setting can disable it without
+    # affecting delivery confirmations.
+    delivery = Whatsmeow.Receipt.build_delivery_receipt(msg, from_me?: info.is_from_me?)
+    {:ok, state2} = do_send_node(state, delivery) |> ok_or_keep(state)
+
+    # Never "read" our own messages: Go sends no read receipt for them, and one for a
+    # message our phone sent tells the server we read what we wrote.
+    state3 =
+      if Application.get_env(:whatsmeow_ex, :send_read_receipts, true) and
+           not info.is_from_me? do
+        read = Whatsmeow.Receipt.build_read_receipt(msg)
+        {:ok, s} = do_send_node(state2, read) |> ok_or_keep(state2)
+        s
+      else
+        state2
+      end
+
+    state3
+  end
+
+  defp after_decrypt({:retry, reason}, state, msg, info) do
+    # Signal-level decrypt failure. Mirrors Go's `sendRetryReceipt`
+    # (`whatsmeow-main/retry.go:465`):
+    #
+    #   • Track the retry count per message id. After 5 attempts
+    #     give up (peer's client is broken / message lost).
+    #   • count == 1 → JUST `<retry/>` + `<registration/>`. No
+    #     `<keys>` block. Go also fires `requestMessageFromPhone`
+    #     here, asking the peer's PRIMARY device to re-send via
+    #     the multi-device fanout path. We skip that for now —
+    #     it requires the peer's app-state to be in sync.
+    #   • count >= 2 → INCLUDE `<keys>` so the peer can do a
+    #     fresh X3DH against our identity.
+    #
+    # The old code sent `count: 1` AND keys on every retry,
+    # which the peer's libsignal apparently silently ignored —
+    # they kept replaying the same stale ciphertext forever
+    # because they never got "permission" to drop their session.
+    msg_id = Whatsmeow.Binary.Node.attr(msg, "id")
+    count = bump_retry_count(msg_id)
+
+    if count > 5 do
+      Logger.warning(
+        "[whatsmeow] retry receipt cap reached id=#{msg_id} — abandoning",
+        device_id: state.device_id
+      )
+
+      state
+    else
+      keys =
+        if count >= 2,
+          do: build_retry_keys_tuple(state.device),
+          else: nil
+
+      Logger.debug(
+        "[whatsmeow] sending retry receipt count=#{count} reason=#{inspect(reason)} id=#{msg_id}"
+      )
+
+      retry =
+        Whatsmeow.Receipt.build_retry_receipt(msg,
+          count: count,
+          # Coerce a missing registration_id to 0 — happens in
+          # test fixtures and on a not-yet-fully-paired device.
+          # `build_retry_receipt/2` documents `0` as the default
+          # already; we just enforce it here so a nil from an
+          # unfinished `%Device{}` doesn't blow the binary cons.
+          registration_id: state.device.registration_id || 0,
+          keys: keys
+        )
+
+      {:ok, state2} = do_send_node(state, retry) |> ok_or_keep(state)
+
+      # On first failure, ALSO ask our primary phone to
+      # re-forward the message via `PEER_DATA_OPERATION_REQUEST`.
+      # The retry-receipt asks the SENDER to re-encrypt; this
+      # peer-message asks OUR OWN primary phone to re-forward
+      # the message it already has decrypted in its history.
+      # Either path can recover the missed message — fire both
+      # so we maximise chances of getting the content.
+      # Mirrors Go's `delayedRequestMessageFromPhone`
+      # (`whatsmeow-main/retry.go:417`).
+      if count == 1, do: request_message_from_phone(state2, info)
+
+      state2
+    end
+  end
+
+  defp after_decrypt(:no_decrypt, state, _msg, _info), do: state
+
   # Returns :ok on successful decrypt + Events.Message broadcast,
   # :no_decrypt when we surfaced an UndecryptableMessage instead (so the
   # caller skips the post-decrypt <receipt>).
@@ -1729,10 +1726,9 @@ defmodule Whatsmeow.Session do
             # that halts means no subscriber ever learns the message existed.
             # It does NOT skip the ack — the server has already been told we got
             # this message, and must be, or it redelivers forever.
-            case run_recv_pipeline(state, typed_msg, info) do
-              {:halt, _reason} -> :ok
-              {:ok, final} -> broadcast_decrypted(state, final, info, attachments, plain)
-            end
+            state
+            |> run_recv_pipeline(typed_msg, info)
+            |> deliver_decrypted(state, info, attachments, plain)
 
           {:error, reason} ->
             Logger.warning("[whatsmeow] WaE2E.Message decode failed",
@@ -1773,6 +1769,11 @@ defmodule Whatsmeow.Session do
         {:halt, reason}
     end
   end
+
+  defp deliver_decrypted({:halt, _reason}, _state, _info, _attachments, _plain), do: :ok
+
+  defp deliver_decrypted({:ok, final}, state, info, attachments, plain),
+    do: broadcast_decrypted(state, final, info, attachments, plain)
 
   defp broadcast_decrypted(state, typed_msg, info, attachments, plain) do
     # Sync — see comment in receipt branch above. Per-chat ordering at the
@@ -1840,15 +1841,7 @@ defmodule Whatsmeow.Session do
         node
         |> Binary.Node.children()
         |> List.wrap()
-        |> Enum.each(fn child ->
-          child
-          |> Binary.Node.get_children("device")
-          |> Enum.each(fn dev ->
-            d_jid = Binary.Node.attr(dev, "jid")
-            d_lid = Binary.Node.attr(dev, "lid")
-            _ = persist_lid_pn(d_lid, d_jid)
-          end)
-        end)
+        |> Enum.each(&persist_device_lids/1)
 
         :ok
 
@@ -1860,6 +1853,14 @@ defmodule Whatsmeow.Session do
   end
 
   defp maybe_persist_lid_map(_), do: :ok
+
+  defp persist_device_lids(child) do
+    child
+    |> Binary.Node.get_children("device")
+    |> Enum.each(fn dev ->
+      _ = persist_lid_pn(Binary.Node.attr(dev, "lid"), Binary.Node.attr(dev, "jid"))
+    end)
+  end
 
   # `<notification type="privacy_token">` carries the trusted-contact token the
   # server issued for a peer. Persisting it is what lets the *next* 1:1 send

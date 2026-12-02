@@ -354,7 +354,7 @@ defmodule Whatsmeow.Send do
         parallel_fanout(
           devices,
           fn ad_jid ->
-            pt = if ad_jid.user == our_bare_user, do: dsm_plaintext, else: plaintext
+            pt = plaintext_for(ad_jid, our_bare_user, dsm_plaintext, plaintext)
             {ad_jid, encrypt_plaintext_for_peer(server, device, ad_jid, pt, opts)}
           end,
           enc_attrs(msg_type, inner_proto, edit_attr)
@@ -381,35 +381,42 @@ defmodule Whatsmeow.Send do
 
           msg_node = attach_tctoken(msg_node, device.jid, peer_jid)
 
-          case Session.send_node(server, msg_node) do
-            :ok ->
-              # Sessions are already persisted — `encrypt_plaintext_for_peer/5`
-              # stores each one inside the lock it encrypted under. Writing them
-              # again here would clobber anything the receive path stored while
-              # this send was on the wire.
-              _ =
-                RecentCache.put(
-                  # Keyed on the canonical identity, bare, so the retry lookup
-                  # below finds it whichever address the receipt arrives from.
-                  Address.session_key(JID.to_non_ad(peer_jid)),
-                  msg_id,
-                  plaintext,
-                  msg_type
-                )
-
-              # Ask the server to vouch for us to this contact, so the *next*
-              # send has a token to attach. Fire-and-forget — a failure here
-              # must not fail a send that already went out.
-              _ = Whatsmeow.PrivacyToken.issue_async(server, device.jid, peer_jid)
-
-              {:ok, msg_id}
-
-            {:error, reason} ->
-              {:error, {:transport, reason}}
-          end
+          server
+          |> Session.send_node(msg_node)
+          |> dm_sent(server, device, peer_jid, msg_id, plaintext, msg_type)
       end
     end
   end
+
+  # Our own other devices get the `DeviceSentMessage` wrapper; the peer's get the message.
+  defp plaintext_for(%JID{user: user}, user, dsm_plaintext, _plaintext), do: dsm_plaintext
+  defp plaintext_for(_ad_jid, _our_user, _dsm_plaintext, plaintext), do: plaintext
+
+  defp dm_sent(:ok, server, device, peer_jid, msg_id, plaintext, msg_type) do
+    # Sessions are already persisted — `encrypt_plaintext_for_peer/5`
+    # stores each one inside the lock it encrypted under. Writing them
+    # again here would clobber anything the receive path stored while
+    # this send was on the wire.
+    _ =
+      RecentCache.put(
+        # Keyed on the canonical identity, bare, so the retry lookup
+        # below finds it whichever address the receipt arrives from.
+        Address.session_key(JID.to_non_ad(peer_jid)),
+        msg_id,
+        plaintext,
+        msg_type
+      )
+
+    # Ask the server to vouch for us to this contact, so the *next*
+    # send has a token to attach. Fire-and-forget — a failure here
+    # must not fail a send that already went out.
+    _ = Whatsmeow.PrivacyToken.issue_async(server, device.jid, peer_jid)
+
+    {:ok, msg_id}
+  end
+
+  defp dm_sent({:error, reason}, _server, _device, _peer_jid, _msg_id, _plaintext, _msg_type),
+    do: {:error, {:transport, reason}}
 
   defp build_participant_node(%JID{} = ad_jid, envelope, enc_type, enc_attrs \\ %{})
        when enc_type in ["msg", "pkmsg"] and is_map(enc_attrs) do
@@ -959,23 +966,19 @@ defmodule Whatsmeow.Send do
         if from_me?(sender, own_users) do
           base
         else
-          participant =
-            if chat_jid.server in [
-                 JID.default_user_server(),
-                 JID.hidden_user_server(),
-                 JID.messenger_server()
-               ] do
-              nil
-            else
-              JID.to_string(JID.to_non_ad(peer))
-            end
-
-          %WACommon.MessageKey{base | participant: participant}
+          %WACommon.MessageKey{base | participant: key_participant(chat_jid, peer)}
         end
 
       _ ->
         base
     end
+  end
+
+  # A 1:1 chat names no participant; a group (or other multi-party chat) does.
+  defp key_participant(%JID{server: server}, peer) do
+    if server in [JID.default_user_server(), JID.hidden_user_server(), JID.messenger_server()],
+      do: nil,
+      else: JID.to_string(JID.to_non_ad(peer))
   end
 
   # Go compares the sender against **both** of our own users — the phone number
@@ -1067,60 +1070,66 @@ defmodule Whatsmeow.Send do
   def send_peer_message(server, %WAWebProtobufsE2E.Message{} = msg, opts \\ []) do
     with {:ok, %Device{} = device} <- Session.get_device(server),
          {:ok, our_ad_jid} <- parse_device_jid(device.jid) do
-      own_non_ad = JID.to_non_ad(our_ad_jid)
-
       plaintext =
         msg
         |> WAWebProtobufsE2E.Message.encode()
         |> IO.iodata_to_binary()
 
-      timeout = Keyword.get(opts, :device_timeout, 10_000)
+      fanout_to_own_devices(server, device, our_ad_jid, plaintext, opts)
+    end
+  end
 
-      with {:ok, all_devices} <-
-             User.get_user_devices(server, [own_non_ad], timeout: timeout),
-           devices = strip_self_and_hosted(all_devices, our_ad_jid),
-           :ok <- guard_have_devices(devices) do
-        {participant_nodes, any_pkmsg} =
-          parallel_fanout(devices, fn ad_jid ->
-            {ad_jid, encrypt_plaintext_for_peer(server, device, ad_jid, plaintext, opts)}
-          end)
+  defp fanout_to_own_devices(server, device, our_ad_jid, plaintext, opts) do
+    own_non_ad = JID.to_non_ad(our_ad_jid)
+    timeout = Keyword.get(opts, :device_timeout, 10_000)
 
-        case Enum.reverse(participant_nodes) do
-          [] ->
-            {:error, :no_devices_encrypted}
+    with {:ok, all_devices} <-
+           User.get_user_devices(server, [own_non_ad], timeout: timeout),
+         devices = strip_self_and_hosted(all_devices, our_ad_jid),
+         :ok <- guard_have_devices(devices) do
+      {participant_nodes, any_pkmsg} =
+        parallel_fanout(devices, fn ad_jid ->
+          {ad_jid, encrypt_plaintext_for_peer(server, device, ad_jid, plaintext, opts)}
+        end)
 
-          participant_nodes ->
-            msg_id =
-              Keyword.get_lazy(opts, :message_id, fn -> generate_message_id(device.jid) end)
+      case Enum.reverse(participant_nodes) do
+        [] ->
+          {:error, :no_devices_encrypted}
 
-            # `category="peer"` is what flips the server routing path.
-            # Same shape as a regular DM otherwise.
-            attrs =
-              %{
-                "id" => msg_id,
-                "type" => "text",
-                "to" => own_non_ad,
-                "category" => "peer"
-              }
-
-            children = [Node.new("participants", %{}, participant_nodes)]
-
-            children =
-              if any_pkmsg, do: children ++ [device_identity_node(device)], else: children
-
-            node = Node.new("message", attrs, children)
-
-            case Session.send_node(server, node) do
-              :ok ->
-                # Already persisted under the per-session lock in
-                # `encrypt_plaintext_for_peer/5`.
-                {:ok, msg_id}
-
-              {:error, reason} ->
-                {:error, {:transport, reason}}
-            end
-        end
+        participant_nodes ->
+          send_peer_stanza(server, device, own_non_ad, participant_nodes, any_pkmsg, opts)
       end
+    end
+  end
+
+  defp send_peer_stanza(server, device, own_non_ad, participant_nodes, any_pkmsg, opts) do
+    msg_id = Keyword.get_lazy(opts, :message_id, fn -> generate_message_id(device.jid) end)
+
+    # `category="peer"` is what flips the server routing path.
+    # Same shape as a regular DM otherwise.
+    attrs =
+      %{
+        "id" => msg_id,
+        "type" => "text",
+        "to" => own_non_ad,
+        "category" => "peer"
+      }
+
+    children = [Node.new("participants", %{}, participant_nodes)]
+
+    children =
+      if any_pkmsg, do: children ++ [device_identity_node(device)], else: children
+
+    node = Node.new("message", attrs, children)
+
+    case Session.send_node(server, node) do
+      :ok ->
+        # Already persisted under the per-session lock in
+        # `encrypt_plaintext_for_peer/5`.
+        {:ok, msg_id}
+
+      {:error, reason} ->
+        {:error, {:transport, reason}}
     end
   end
 
@@ -1531,13 +1540,7 @@ defmodule Whatsmeow.Send do
         :no_session
       else
         Lock.with_session(device.jid, their_id, fn ->
-          case load_session_and_identity(device.jid, their_id, their_id_pub_override) do
-            {:ok, sess, their_id_pub} ->
-              encrypt_with_existing_session(device, their_id, sess, their_id_pub, plaintext)
-
-            :no_session ->
-              :no_session
-          end
+          encrypt_if_session(device, their_id, their_id_pub_override, plaintext)
         end)
       end
 
@@ -1557,26 +1560,54 @@ defmodule Whatsmeow.Send do
         else
           # The batch above answered for this device, or it did not. Both are
           # ordinary: `nil` simply means ask, which is what always happened.
-          case Map.get(Keyword.get(opts, :bundles, %{}), bundle_key(peer)) do
-            %PreKeyBundle{} = bundle ->
-              encrypt_with_bundle(device, their_id, plaintext, bundle)
-
-            {:error, :no_bundle} ->
-              DeviceCache.note_no_bundle(peer)
-              {:error, :no_bundle}
-
-            {:error, reason} ->
-              {:error, {:bundle_error, reason}}
-
-            nil ->
-              fetch_and_encrypt(server, device, peer, their_id, plaintext, timeout)
-          end
+          opts
+          |> Keyword.get(:bundles, %{})
+          |> Map.get(bundle_key(peer))
+          |> encrypt_with_prefetched(server, device, peer, their_id, plaintext, timeout)
         end
 
       result ->
         result
     end
   end
+
+  defp encrypt_with_prefetched(
+         %PreKeyBundle{} = bundle,
+         _server,
+         device,
+         _peer,
+         their_id,
+         plaintext,
+         _timeout
+       ),
+       do: encrypt_with_bundle(device, their_id, plaintext, bundle)
+
+  defp encrypt_with_prefetched(
+         {:error, :no_bundle},
+         _server,
+         _device,
+         peer,
+         _their_id,
+         _plaintext,
+         _timeout
+       ) do
+    DeviceCache.note_no_bundle(peer)
+    {:error, :no_bundle}
+  end
+
+  defp encrypt_with_prefetched(
+         {:error, reason},
+         _server,
+         _device,
+         _peer,
+         _their_id,
+         _plaintext,
+         _timeout
+       ),
+       do: {:error, {:bundle_error, reason}}
+
+  defp encrypt_with_prefetched(nil, server, device, peer, their_id, plaintext, timeout),
+    do: fetch_and_encrypt(server, device, peer, their_id, plaintext, timeout)
 
   defp fetch_and_encrypt(server, %Device{} = device, %JID{} = peer, their_id, plaintext, timeout) do
     case fetch_prekey_bundle(server, peer, timeout) do
@@ -1626,6 +1657,17 @@ defmodule Whatsmeow.Send do
     end
   end
 
+  # Inside the session lock: encrypt on the stored session, or `:no_session`.
+  defp encrypt_if_session(device, their_id, their_id_pub_override, plaintext) do
+    case load_session_and_identity(device.jid, their_id, their_id_pub_override) do
+      {:ok, sess, their_id_pub} ->
+        encrypt_with_existing_session(device, their_id, sess, their_id_pub, plaintext)
+
+      :no_session ->
+        :no_session
+    end
+  end
+
   # The steady-state encrypt, running inside the session lock. Everything here is
   # CPU + two local database round-trips; nothing waits on the network.
   defp encrypt_with_existing_session(%Device{} = device, their_id, sess, their_id_pub, plaintext) do
@@ -1644,33 +1686,32 @@ defmodule Whatsmeow.Send do
         # `:no_store` is the documented no-Repo mode and stays non-fatal:
         # nothing was meant to be persisted, so nothing was lost.
         with :ok <- persisted(device.jid, their_id, new_sess) do
-          # Until the peer has acked ANY of our messages we MUST keep
-          # shipping `PreKeySignalMessage`s — the peer has no Signal
-          # session for us yet, so a bare `<enc type="msg">` would be
-          # silently dropped and the chat UI would stick on "Waiting
-          # for this message" forever. libsignal-java mirrors this via
-          # `SessionState.hasPendingPreKey()` — we mirror via
-          # `Session.pending_pre_key` on `%Whatsmeow.Signal.Session{}`.
-          #
-          # `Map.get/2` (not dot-access) so legacy persisted Session
-          # structs that predate this field don't crash the encrypt
-          # path with `KeyError`. Missing == treated as `nil` ==
-          # steady-state `msg` — which is the right default for a
-          # session that has already exchanged messages.
-          case Map.get(sess, :pending_pre_key) do
-            %{} = pending ->
-              envelope = WireEncrypt.wrap_as_pkmsg(inner_envelope, pending)
-              {:ok, envelope, "pkmsg", new_sess}
-
-            _ ->
-              {:ok, inner_envelope, "msg", new_sess}
-          end
+          wrap_envelope(Map.get(sess, :pending_pre_key), inner_envelope, new_sess)
         end
 
       {:error, reason} ->
         {:error, {:encrypt, reason}}
     end
   end
+
+  # Until the peer has acked ANY of our messages we MUST keep
+  # shipping `PreKeySignalMessage`s — the peer has no Signal
+  # session for us yet, so a bare `<enc type="msg">` would be
+  # silently dropped and the chat UI would stick on "Waiting
+  # for this message" forever. libsignal-java mirrors this via
+  # `SessionState.hasPendingPreKey()` — we mirror via
+  # `Session.pending_pre_key` on `%Whatsmeow.Signal.Session{}`.
+  #
+  # `Map.get/2` (not dot-access, at the call site) so legacy persisted Session
+  # structs that predate this field don't crash the encrypt
+  # path with `KeyError`. Missing == treated as `nil` ==
+  # steady-state `msg` — which is the right default for a
+  # session that has already exchanged messages.
+  defp wrap_envelope(%{} = pending, inner_envelope, new_sess),
+    do: {:ok, WireEncrypt.wrap_as_pkmsg(inner_envelope, pending), "pkmsg", new_sess}
+
+  defp wrap_envelope(_no_pending, inner_envelope, new_sess),
+    do: {:ok, inner_envelope, "msg", new_sess}
 
   defp persisted(our_jid, their_id, sess) do
     case Decrypt.persist_session(our_jid, their_id, sess) do

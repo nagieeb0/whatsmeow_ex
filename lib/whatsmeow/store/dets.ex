@@ -82,7 +82,7 @@ defmodule Whatsmeow.Store.DETS do
           {:ok, device}
 
         _ ->
-          find_by(table, fn d -> d.jid == device_id end)
+          find_by(table, :jid, device_id)
       end
     end
   end
@@ -92,7 +92,7 @@ defmodule Whatsmeow.Store.DETS do
   @impl true
   def get_device_by_client_id(client_id) when is_binary(client_id) do
     with {:ok, table} <- open() do
-      find_by(table, fn d -> d.client_id == client_id end)
+      find_by(table, :client_id, client_id)
     end
   end
 
@@ -112,13 +112,8 @@ defmodule Whatsmeow.Store.DETS do
       # Delete by key, and by jid, since either may be what the caller holds.
       :dets.delete(table, device_id)
 
-      # `:dets.foldl/3` is (fun, acc, table) — the table is the *last* argument,
-      # not the first. Piping into it silently produces an ArgumentError.
-      :dets.foldl(
-        fn {k, d}, acc -> if d.jid == device_id, do: [k | acc], else: acc end,
-        [],
-        table
-      )
+      table
+      |> keys_with_jid(device_id)
       |> Enum.each(&:dets.delete(table, &1))
 
       :dets.sync(table)
@@ -186,9 +181,21 @@ defmodule Whatsmeow.Store.DETS do
   defp device_key(%Schemas.Device{client_id: cid}) when is_binary(cid) and cid != "", do: cid
   defp device_key(%Schemas.Device{jid: jid}), do: jid
 
-  defp find_by(table, fun) do
+  # Every key whose device row carries `jid`.
+  # `:dets.foldl/3` is (fun, acc, table) — the table is the *last* argument,
+  # not the first. Piping into it silently produces an ArgumentError.
+  defp keys_with_jid(table, jid) do
     :dets.foldl(
-      fn {_k, d}, acc -> if acc == nil and fun.(d), do: d, else: acc end,
+      fn {k, d}, acc -> if d.jid == jid, do: [k | acc], else: acc end,
+      [],
+      table
+    )
+  end
+
+  # The first device whose `field` equals `value`.
+  defp find_by(table, field, value) do
+    :dets.foldl(
+      fn {_k, d}, acc -> if acc == nil and Map.get(d, field) == value, do: d, else: acc end,
       nil,
       table
     )
