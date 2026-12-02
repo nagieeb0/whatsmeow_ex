@@ -41,9 +41,15 @@ defmodule Whatsmeow.AppState do
   end
 
   defp sync_and_broadcast(device_id, names, opts) do
+    # A missing key stops the round: the phone's one key share carries every key and restarts the
+    # sync of all collections, so asking again per collection only sent it the same request 5 times.
     :global.trans({{__MODULE__, device_id}, self()}, fn ->
-      Enum.each(names, &sync_one(device_id, &1, opts))
+      Enum.reduce_while(names, :ok, &sync_step(device_id, &1, opts, &2))
     end)
+  end
+
+  defp sync_step(device_id, name, opts, :ok) do
+    if sync_one(device_id, name, opts) == :awaiting_keys, do: {:halt, :ok}, else: {:cont, :ok}
   end
 
   defp sync_one(device_id, name, opts) do
@@ -78,7 +84,7 @@ defmodule Whatsmeow.AppState do
         })
 
       {:error, {:key_not_found, _}} ->
-        :ok
+        :awaiting_keys
 
       {:error, reason} ->
         Logger.warning(
