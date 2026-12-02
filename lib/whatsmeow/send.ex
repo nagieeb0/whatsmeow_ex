@@ -1070,67 +1070,80 @@ defmodule Whatsmeow.Send do
   def send_peer_message(server, %WAWebProtobufsE2E.Message{} = msg, opts \\ []) do
     with {:ok, %Device{} = device} <- Session.get_device(server),
          {:ok, our_ad_jid} <- parse_device_jid(device.jid) do
-      plaintext =
-        msg
-        |> WAWebProtobufsE2E.Message.encode()
-        |> IO.iodata_to_binary()
+      to = JID.to_non_ad(our_ad_jid)
+      plaintext = msg |> WAWebProtobufsE2E.Message.encode() |> IO.iodata_to_binary()
+      msg_id = Keyword.get_lazy(opts, :message_id, fn -> generate_message_id(device.jid) end)
 
-      fanout_to_own_devices(server, device, our_ad_jid, plaintext, opts)
-    end
-  end
+      # Kept for a retry: the phone answers an envelope it cannot open with a retry receipt, and
+      # only a fresh session gets the request through (Go has no peer retries, `send.go:395`).
+      for key <- peer_cache_keys(to, device), do: RecentCache.put(key, msg_id, plaintext, "peer")
 
-  defp fanout_to_own_devices(server, device, our_ad_jid, plaintext, opts) do
-    own_non_ad = JID.to_non_ad(our_ad_jid)
-    timeout = Keyword.get(opts, :device_timeout, 10_000)
-
-    with {:ok, all_devices} <-
-           User.get_user_devices(server, [own_non_ad], timeout: timeout),
-         devices = strip_self_and_hosted(all_devices, our_ad_jid),
-         :ok <- guard_have_devices(devices) do
-      {participant_nodes, any_pkmsg} =
-        parallel_fanout(devices, fn ad_jid ->
-          {ad_jid, encrypt_plaintext_for_peer(server, device, ad_jid, plaintext, opts)}
-        end)
-
-      case Enum.reverse(participant_nodes) do
-        [] ->
-          {:error, :no_devices_encrypted}
-
-        participant_nodes ->
-          send_peer_stanza(server, device, own_non_ad, participant_nodes, any_pkmsg, opts)
+      with {:ok, envelope, enc_type, _sess} <-
+             encrypt_plaintext_for_peer(server, device, to, plaintext, opts),
+           node = build_peer_message_node(to, msg_id, msg, envelope, enc_type, device),
+           :ok <- Session.send_node(server, node) do
+        {:ok, msg_id}
+      else
+        {:error, reason} -> {:error, {:transport, reason}}
       end
     end
   end
 
-  defp send_peer_stanza(server, device, own_non_ad, participant_nodes, any_pkmsg, opts) do
-    msg_id = Keyword.get_lazy(opts, :message_id, fn -> generate_message_id(device.jid) end)
-
-    # `category="peer"` is what flips the server routing path.
-    # Same shape as a regular DM otherwise.
+  # Go's `preparePeerMessageNode` (`send.go:1052-1104`): ONE envelope, for our primary phone (our
+  # own JID, device 0), a `<meta appdata="default"/>` before it, and `push_priority` so the phone
+  # wakes for it. This used to fan the payload out to every device of our account under
+  # `<participants>`: other linked devices acked it, the phone could not open it, and app-state key
+  # requests, on-demand history and placeholder resends all went unanswered.
+  @doc false
+  @spec build_peer_message_node(
+          JID.t(),
+          String.t(),
+          WAWebProtobufsE2E.Message.t() | nil,
+          binary(),
+          String.t(),
+          Device.t()
+        ) ::
+          Node.t()
+  def build_peer_message_node(%JID{} = to, msg_id, msg, envelope, enc_type, device) do
     attrs =
-      %{
-        "id" => msg_id,
-        "type" => "text",
-        "to" => own_non_ad,
-        "category" => "peer"
-      }
+      %{"id" => msg_id, "type" => "text", "category" => "peer", "to" => to}
+      |> Map.merge(peer_priority(msg))
 
-    children = [Node.new("participants", %{}, participant_nodes)]
+    identity = if enc_type == "pkmsg", do: [device_identity_node(device)], else: []
 
-    children =
-      if any_pkmsg, do: children ++ [device_identity_node(device)], else: children
+    Node.new(
+      "message",
+      attrs,
+      [
+        Node.new("meta", %{"appdata" => "default"}, nil),
+        Node.new("enc", %{"v" => "2", "type" => enc_type}, envelope)
+      ] ++ identity
+    )
+  end
 
-    node = Node.new("message", attrs, children)
+  defp peer_priority(%WAWebProtobufsE2E.Message{
+         protocolMessage: %{type: :APP_STATE_SYNC_KEY_REQUEST}
+       }),
+       do: %{"push_priority" => "high"}
 
-    case Session.send_node(server, node) do
-      :ok ->
-        # Already persisted under the per-session lock in
-        # `encrypt_plaintext_for_peer/5`.
-        {:ok, msg_id}
+  defp peer_priority(%WAWebProtobufsE2E.Message{
+         protocolMessage: %{
+           peerDataOperationRequestMessage: %{peerDataOperationRequestType: :HISTORY_SYNC_ON_DEMAND}
+         }
+       }),
+       do: %{"push_priority" => "high_force", "privacy_sensitive" => "1"}
 
-      {:error, reason} ->
-        {:error, {:transport, reason}}
-    end
+  defp peer_priority(_msg), do: %{}
+
+  # The retry comes from our phone's PN or LID; file the message under both.
+  defp peer_cache_keys(%JID{} = to, %Device{lid: lid}) do
+    lid_keys =
+      case lid && JID.parse(lid) do
+        {:ok, l} -> [Address.session_key(JID.to_non_ad(l))]
+        _ -> []
+      end
+
+    Enum.uniq([Address.session_key(to) | lid_keys])
   end
 
   @doc """
@@ -1870,6 +1883,19 @@ defmodule Whatsmeow.Send do
     )
 
     case encrypt_plaintext_for_peer(server, device, from, plaintext, force_new_session: true) do
+      {:ok, envelope, enc_type, _sess} when msg_type == "peer" ->
+        node =
+          build_peer_message_node(
+            JID.to_non_ad(from),
+            msg_id,
+            decoded(plaintext),
+            envelope,
+            enc_type,
+            device
+          )
+
+        Session.send_node(server, node)
+
       {:ok, envelope, enc_type, _sess} ->
         node =
           build_dm_message_node(
