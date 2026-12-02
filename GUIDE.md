@@ -1132,19 +1132,19 @@ Audited 2026-12-02 against every `wacli` (Go whatsmeow) command. Status: ✅ cal
 | `poll vote` | `Whatsmeow.send_poll_vote/4` | ✅ |
 | `poll show` (tally votes) | `Whatsmeow.decrypt_poll_vote/2` on an inbound poll-update message (Go `DecryptPollVote`; secrets now kept under DETS too); match hashes with `MsgSecret.hash_poll_options/1` | ✅ (decrypt pinned to a Go-sealed vote) |
 | `send select` (button / list reply) | list row / button: `Content.text(label) \|> Content.reply(key)`; template quick reply: `Content.template_reply/3 \|> Content.reply(key)` | ✅ |
-| anything to a group (text, file, react, poll, edit, revoke) | `send_message/4` and every `send_*` route `@g.us` to `Send.Group.send_message/4`: members looked up per send, LID groups get `addressing_mode="lid"` | ✅ (not yet exercised live; no member cache) |
-| `send status` (text / image / video) | `Status.send/3` + `Status.text/2`; media via `Send.send_image(s, "status@broadcast", …, participants:)`. Recipients: `recipients:` or the status-privacy whitelist (`Status.get_privacy/1`); our own JID added | ✅ (not yet exercised live) |
+| anything to a group (text, file, react, poll, edit, revoke) | `send_message/4` and every `send_*` route `@g.us` to `Send.Group.send_message/4`: members looked up per send, LID groups get `addressing_mode="lid"` | ✅ live 2026-12-02: text into a two-number group, received with its text (a first send after a restart can still get ack 479); no member cache |
+| `send status` (text / image / video) | `Status.send/3` + `Status.text/2`; media via `Send.send_image(s, "status@broadcast", …, participants:)`. Recipients: `recipients:` or the status-privacy whitelist (`Status.get_privacy/1`); our own JID added | ✅ live 2026-12-02: text status received by its one recipient (server also acked 479, open) |
 | `presence typing` / `paused` / `subscribe` | `Presence.send_chat_state/3` · `Presence.subscribe/2` | ✅ |
 | `chats mark-read` (receipts) | `Whatsmeow.mark_read/4` (ids, `sender:` in groups); auto read receipt on inbound unless `:send_read_receipts` is false. The chat-level unread flag is app state | ✅ receipts |
-| `chats archive/unarchive/pin/unpin/mute/unmute/mark-read/mark-unread` | `AppState.send_patch(s, AppState.Actions.archive/pin/mute/mark_chat_read(...))` | ✅ (encoder cross-checked against Go; not yet exercised live) |
+| `chats archive/unarchive/pin/unpin/mute/unmute/mark-read/mark-unread` | `AppState.send_patch(s, AppState.Actions.archive/pin/mute/mark_chat_read(...))` | ✅ live 2026-12-02: pin, mute, archive, mark read/unread round trips accepted and echoed back; encoder cross-checked against Go |
 | `messages delete` (for me) · star | `Actions.delete_for_me/2` · `Actions.star/5` | ✅ (listing starred messages is ➖) |
 | `contacts save` · `profile set-name` | `Actions.save_contact/4` · `Actions.push_name/1` | ✅ |
-| app-state **read** (other devices' archive / pin / mute / names) | phone's key share stored (`AppState.Store`, DETS or Postgres), `AppState.sync/3` (snapshot + patches, every MAC checked), triggered by key share, `server_sync` and login; missing keys requested from the phone; `%Events.AppStateMutation{}` per change | ✅ (decoder pinned to Go-made bytes; not yet exercised live; no 429 backoff) |
+| app-state **read** (other devices' archive / pin / mute / names) | phone's key share stored (`AppState.Store`, DETS or Postgres), `AppState.sync/3` (snapshot + patches, every MAC checked), triggered by key share, `server_sync` and login; missing keys requested from the phone; `%Events.AppStateMutation{}` per change | ✅ live 2026-12-02: both phones shared keys, 9 of 10 collections synced (one server snapshot fails its MAC; Go rejects it too); no 429 backoff |
 | `contacts check` · `resolve` | `User.is_on_whatsapp/2` · `User.resolve_lid` / `LidMap` | ✅ |
 | `profile get-about` / `set-about` | `User.get_user_info/3` (`:status`) · `Profile.set_status_message/3` (`w:mex` mutation) | ✅ (not yet exercised live) |
 | `profile picture-info` / `set-picture` / `remove-picture` | `Profile.get_profile_picture_info/3` · `Profile.set_profile_picture/3` (JPEG; `nil` removes) · group photo: `Group.set_group_photo/4` | ✅ (not yet exercised live) |
 | `profile business` | `Profile.get_business_profile/3` | ✅ (not yet exercised live) |
-| `groups create/info/rename/topic/leave/join/participants` | `Group.*` (add / remove / promote / demote) | ✅ (not yet exercised live) |
+| `groups create/info/rename/topic/leave/join/participants` | `Group.*` (add / remove / promote / demote) | ✅ create live 2026-12-02; the rest not yet live |
 | `groups invite` (link, reset) | `Group.get_invite_link(reset?: true)` | ✅ |
 | `groups refresh` (joined list) | `Group.get_joined_groups/2` | ✅ |
 | `groups announce-only` / `locked` | `Group.set_group_announce/4` · `Group.set_group_locked/4` | ✅ (not yet exercised live) |
