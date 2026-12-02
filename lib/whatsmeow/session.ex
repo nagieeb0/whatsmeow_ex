@@ -3042,7 +3042,7 @@ defmodule Whatsmeow.Session do
   # Never at the cost of the ack — a raise here would leave the stanza
   # unacknowledged and the server would replay it for ever, which is the
   # failure this whole area is about.
-  defp maybe_answer_retry(state, %{type: :retry, message_ids: ids, from: %{} = from} = receipt)
+  defp maybe_answer_retry(state, %{type: :retry, message_ids: ids, from: %{}} = receipt)
        when is_list(ids) do
     server = self()
 
@@ -3052,7 +3052,7 @@ defmodule Whatsmeow.Session do
     # device that asked would go on seeing "waiting for this message" through
     # all three retries. 1:1 receipts carry no `participant` and `from` is
     # already the right device.
-    asker = Map.get(receipt, :participant) || from
+    asker = retry_asker(receipt)
 
     for msg_id <- ids,
         is_binary(msg_id),
@@ -3076,6 +3076,17 @@ defmodule Whatsmeow.Session do
   end
 
   defp maybe_answer_retry(state, _receipt), do: state
+
+  # `Receipt.from_node/2` gives a receipt without `participant` an EMPTY `%JID{}`, not `nil`, so
+  # `participant || from` always picked the empty one: every 1:1 retry was looked up under "" and
+  # reported as an unknown message, and nobody who failed to decrypt one of our messages ever got
+  # it again.
+  @doc false
+  @spec retry_asker(map()) :: Whatsmeow.Types.JID.t()
+  def retry_asker(%{participant: %Whatsmeow.Types.JID{user: u} = p}) when is_binary(u) and u != "",
+    do: p
+
+  def retry_asker(%{from: from}), do: from
 
   # Walk an `<ib>` info-broadcast and dispatch typed events for the children we
   # recognise. Upstream Go (`connectionevents.go::handleIB`) silently ignores

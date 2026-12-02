@@ -1078,8 +1078,11 @@ defmodule Whatsmeow.Send do
       # only a fresh session gets the request through (Go has no peer retries, `send.go:395`).
       for key <- peer_cache_keys(to, device), do: RecentCache.put(key, msg_id, plaintext, "peer")
 
+      # Go encrypts to our own LID (`send.go:1078-1083`). For our own number the PN and the LID are
+      # separate session records, so encrypting to the PN kept using a session the phone could no
+      # longer open, even after a retry had set up a fresh one under the LID.
       with {:ok, envelope, enc_type, _sess} <-
-             encrypt_plaintext_for_peer(server, device, to, plaintext, opts),
+             encrypt_plaintext_for_peer(server, device, own_lid(device) || to, plaintext, opts),
            node = build_peer_message_node(to, msg_id, msg, envelope, enc_type, device),
            :ok <- Session.send_node(server, node) do
         {:ok, msg_id}
@@ -1134,6 +1137,15 @@ defmodule Whatsmeow.Send do
        do: %{"push_priority" => "high_force", "privacy_sensitive" => "1"}
 
   defp peer_priority(_msg), do: %{}
+
+  defp own_lid(%Device{lid: lid}) when is_binary(lid) and lid != "" do
+    case JID.parse(lid) do
+      {:ok, l} -> JID.to_non_ad(l)
+      _ -> nil
+    end
+  end
+
+  defp own_lid(_device), do: nil
 
   # The retry comes from our phone's PN or LID; file the message under both.
   defp peer_cache_keys(%JID{} = to, %Device{lid: lid}) do
@@ -1882,7 +1894,12 @@ defmodule Whatsmeow.Send do
       device_id: device.jid
     )
 
-    case encrypt_plaintext_for_peer(server, device, from, plaintext, force_new_session: true) do
+    # A fresh session needs the device's prekey bundle; the server took 5-14 s to hand over our own
+    # phone's, past the 5 s default. Go waits on its ordinary IQ timeout.
+    case encrypt_plaintext_for_peer(server, device, from, plaintext,
+           force_new_session: true,
+           bundle_timeout: 30_000
+         ) do
       {:ok, envelope, enc_type, _sess} when msg_type == "peer" ->
         node =
           build_peer_message_node(
