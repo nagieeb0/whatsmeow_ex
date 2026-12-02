@@ -48,7 +48,7 @@ defmodule Whatsmeow.PairCode do
   # for the linking code so users can read it back accurately. The Go upstream
   # uses the same alphabet in `pair-code.go:48`.
   @linking_alphabet ~c"123456789ABCDEFGHJKLMNPQRSTVWXYZ"
-  # Typed, as Go's `types.ServerJID`: a plain string is tokenised as text, which some stanzas reject.
+  # Typed, as Go's `types.ServerJID`: a plain string is sent as text; some stanzas reject that.
   @server_jid %Whatsmeow.Types.JID{user: "", server: "s.whatsapp.net"}
   @namespace "md"
   @default_timeout 30_000

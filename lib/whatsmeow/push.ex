@@ -21,7 +21,7 @@ defmodule Whatsmeow.Push do
   alias Whatsmeow.IQ
   alias Whatsmeow.Session
 
-  # Typed, as Go's `types.ServerJID`: a plain string is tokenised as text, which some stanzas reject.
+  # Typed, as Go's `types.ServerJID`: a plain string is sent as text; some stanzas reject that.
   @server_jid %Whatsmeow.Types.JID{user: "", server: "s.whatsapp.net"}
   @namespace "urn:xmpp:whatsapp:push"
   @default_timeout 30_000

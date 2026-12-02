@@ -24,7 +24,7 @@ defmodule Whatsmeow.User do
   alias Whatsmeow.Types.JID
   alias Whatsmeow.User.DeviceCache
 
-  # Typed, as Go's `types.ServerJID`: a plain string is tokenised as text, which some stanzas reject.
+  # Typed, as Go's `types.ServerJID`: a plain string is sent as text; some stanzas reject that.
   @server_jid %Whatsmeow.Types.JID{user: "", server: "s.whatsapp.net"}
   @default_timeout 30_000
 
