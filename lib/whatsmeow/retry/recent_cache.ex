@@ -113,6 +113,20 @@ defmodule Whatsmeow.Retry.RecentCache do
     end
   end
 
+  # Our ids are random (`3EB0…`) and the table holds at most `capacity` (256) entries, so a scan is
+  # bounded and unambiguous. It answers the retries the keyed lookup misses: a peer's LID device
+  # asking about a message we filed under their phone number, our own phone asking about its copy.
+  @doc "Look up a sent message by id alone (bounded scan); `{:ok, %Entry{}}` or `:not_found`."
+  @spec get_by_id(String.t()) :: {:ok, Entry.t()} | :not_found
+  def get_by_id(message_id) when is_binary(message_id) do
+    ensure_table()
+
+    case :ets.match_object(@table, {{:_, message_id}, :_}) do
+      [{_, %Entry{} = entry} | _] -> {:ok, entry}
+      [] -> :not_found
+    end
+  end
+
   @doc """
   Look up a sent message. Returns `{:ok, %Entry{}}` or `:not_found`.
   """

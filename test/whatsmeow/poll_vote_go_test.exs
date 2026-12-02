@@ -103,6 +103,14 @@ defmodule Whatsmeow.PollVoteGoTest do
     assert {:error, :no_message_secret} = MsgSecret.decrypt_vote(@us, [], msg)
   end
 
+  test "MsgSecret.Store files chat and sender without the device, as Go does" do
+    :ok =
+      MsgSecret.Store.put(@us, "132680784040127:23@lid", "132680784040127:23@lid", "D1", @secret)
+
+    assert {:ok, @secret} =
+             MsgSecret.Store.get(@us, "132680784040127@lid", "132680784040127@lid", "D1")
+  end
+
   test "MsgSecret.Store keeps secrets in DETS (put_all + get)" do
     assert 1 == MsgSecret.Store.put_all(@us, [{"120363000000000001@g.us", @peer, "G1", @secret}])
     assert {:ok, @secret} = MsgSecret.Store.get(@us, "120363000000000001@g.us", @peer, "G1")

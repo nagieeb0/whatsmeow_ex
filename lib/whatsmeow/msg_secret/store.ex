@@ -162,10 +162,20 @@ defmodule Whatsmeow.MsgSecret.Store do
     _ -> :not_found
   end
 
+  # Chat and sender without their device, as Go's store (`sqlstore/store.go:927,932`). The live
+  # path filed them as received (`…:23@lid`), and a vote, which names the poll by its plain JID,
+  # never found the secret.
   defp to_string_jid(nil), do: nil
-  defp to_string_jid(%JID{} = j), do: JID.to_string(j)
+  defp to_string_jid(%JID{} = j), do: j |> JID.to_non_ad() |> JID.to_string()
   defp to_string_jid(""), do: nil
-  defp to_string_jid(s) when is_binary(s), do: s
+
+  defp to_string_jid(s) when is_binary(s) do
+    case JID.parse(s) do
+      {:ok, j} -> to_string_jid(j)
+      _ -> s
+    end
+  end
+
   defp to_string_jid(_), do: nil
 
   defp lookup(our_jid, chat_s, sender_s, message_id) do

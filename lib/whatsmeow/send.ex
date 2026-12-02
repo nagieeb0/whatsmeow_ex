@@ -1848,19 +1848,52 @@ defmodule Whatsmeow.Send do
   Mirrors Go's `handleRetryReceipt` (`whatsmeow-main/retry.go`).
   """
   def answer_retry(server, %Device{} = device, device_id, %JID{} = from, msg_id) do
-    case RecentCache.get(Address.session_key(JID.to_non_ad(from)), msg_id) do
-      :not_found ->
-        Logger.warning(
-          "[whatsmeow] retry receipt for an unknown or expired message id=#{msg_id}",
-          device_id: device_id
-        )
+    with :not_found <- RecentCache.get(Address.session_key(JID.to_non_ad(from)), msg_id),
+         :not_found <- RecentCache.get_by_id(msg_id) do
+      Logger.warning(
+        "[whatsmeow] retry receipt for an unknown or expired message id=#{msg_id}",
+        device_id: device_id
+      )
 
-        {:error, :unknown_message}
-
+      {:error, :unknown_message}
+    else
       {:ok, %{to_jid: peer, plaintext: plaintext, msg_type: msg_type}} ->
         peer_jid = parse_peer(peer, from)
+        plaintext = retry_payload(device, from, peer_jid, plaintext, msg_type)
         resend_to_device(server, device, from, peer_jid, plaintext, msg_type, msg_id)
     end
+  end
+
+  # Go's `handleRetryReceipt` (`retry.go:266-277`): when one of OUR devices asks, it gets the copy
+  # our devices get, a `DeviceSentMessage` naming the chat, not the bare message the peer got.
+  # A peer message is already addressed to us and is sent as it is.
+  @doc false
+  @spec retry_payload(Device.t(), JID.t(), JID.t(), binary(), String.t()) :: binary()
+  def retry_payload(%Device{} = device, %JID{} = from, %JID{} = chat, plaintext, msg_type)
+      when msg_type != "peer" do
+    if own_user?(device, from) and not own_user?(device, chat) do
+      %WAWebProtobufsE2E.Message{
+        deviceSentMessage: %WAWebProtobufsE2E.DeviceSentMessage{
+          destinationJID: JID.to_string(chat),
+          message: decoded(plaintext)
+        }
+      }
+      |> WAWebProtobufsE2E.Message.encode()
+      |> IO.iodata_to_binary()
+    else
+      plaintext
+    end
+  end
+
+  def retry_payload(_device, _from, _chat, plaintext, _msg_type), do: plaintext
+
+  defp own_user?(%Device{jid: jid, lid: lid}, %JID{user: user}) do
+    Enum.any?([jid, lid], fn own ->
+      case is_binary(own) && JID.parse(own) do
+        {:ok, %JID{user: ^user}} -> true
+        _ -> false
+      end
+    end)
   end
 
   # The cache stores the JID as a string; everything downstream wants a
