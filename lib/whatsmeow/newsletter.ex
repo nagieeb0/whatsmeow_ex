@@ -341,6 +341,58 @@ defmodule Whatsmeow.Newsletter do
     end
   end
 
+  # notification.go:414 `handleNewsletterNotification`: `<live_updates>` holds the messages either
+  # directly or under `<messages>`.
+  @doc "Parse a `<notification type=\"newsletter\">` into `%{jid, timestamp, messages}`."
+  @spec parse_live_update(Node.t()) :: %{
+          jid: term(),
+          timestamp: integer() | nil,
+          messages: [Message.t()]
+        }
+  def parse_live_update(%Node{} = node) do
+    live =
+      Node.get_child(node, "live_updates") || %Node{tag: "live_updates", attrs: %{}, content: []}
+
+    %{
+      jid: Node.attr(node, "from"),
+      timestamp: int(Node.attr(node, "t")),
+      messages: parse_messages(Node.get_child(live, "messages") || live)
+    }
+  end
+
+  @mex_kinds %{
+    "xwa2_notify_newsletter_on_join" => :join,
+    "xwa2_notify_newsletter_on_leave" => :leave,
+    "xwa2_notify_newsletter_on_mute_change" => :mute_change,
+    "xwa2_notify_newsletter_milestone" => :milestone,
+    "xwa2_notify_account_reachout_timelock" => :reachout_timelock
+  }
+
+  # notification.go:443 `handleMexNotification`: each `<update op_name>` carries JSON
+  # `{"data": {"xwa2_notify_…": {...}}}`; known keys become a kind, unknown ones are skipped.
+  @doc "Parse a `<notification type=\"mex\">` into `[%{kind, data, op_name, timestamp}]`."
+  @spec parse_mex_notification(Node.t()) :: [map()]
+  def parse_mex_notification(%Node{} = node) do
+    ts = int(Node.attr(node, "t"))
+
+    for %Node{tag: "update", content: json} = up when is_binary(json) <- Node.children(node),
+        {:ok, %{"data" => %{} = data}} <- [Jason.decode(json)],
+        {key, kind} <- @mex_kinds,
+        %{} = payload <- [data[key]] do
+      %{kind: kind, data: payload, op_name: Node.attr(up, "op_name"), timestamp: ts}
+    end
+  end
+
+  defp int(nil), do: nil
+  defp int(n) when is_integer(n), do: n
+
+  defp int(s) when is_binary(s) do
+    case Integer.parse(s) do
+      {n, _} -> n
+      :error -> nil
+    end
+  end
+
   # notification.go:369 `parseNewsletterMessages`: non-`<message>` children skipped,
   # an undecodable `<plaintext>` leaves `message: nil` (Go logs and continues).
   @doc "Parse the `<message>` children of a `<messages>` node into `[%Message{}]`."

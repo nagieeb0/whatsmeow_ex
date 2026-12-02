@@ -1483,6 +1483,7 @@ defmodule Whatsmeow.Session do
         _ = maybe_top_up_prekeys(state, node)
         _ = maybe_sync_app_state(state, node)
         _ = maybe_broadcast_media_retry(state, node)
+        _ = maybe_broadcast_newsletter(state, node)
         state
       end
 
@@ -2124,6 +2125,36 @@ defmodule Whatsmeow.Session do
   end
 
   defp maybe_broadcast_media_retry(_state, _node), do: :ok
+
+  # Channel pushes: `type="newsletter"` live updates (Go `handleNewsletterNotification`) and
+  # `type="mex"` join / leave / mute changes (Go `handleMexNotification`).
+  defp maybe_broadcast_newsletter(state, %Binary.Node{attrs: %{"type" => "newsletter"}} = node) do
+    u = Whatsmeow.Newsletter.parse_live_update(node)
+
+    Whatsmeow.Notifications.broadcast(state.device_id, %Events.NewsletterLiveUpdate{
+      device_id: state.device_id,
+      jid: u.jid,
+      timestamp: u.timestamp,
+      messages: u.messages
+    })
+  rescue
+    _ -> :ok
+  end
+
+  defp maybe_broadcast_newsletter(state, %Binary.Node{attrs: %{"type" => "mex"}} = node) do
+    node
+    |> Whatsmeow.Newsletter.parse_mex_notification()
+    |> Enum.each(fn u ->
+      Whatsmeow.Notifications.broadcast(
+        state.device_id,
+        struct(Events.NewsletterUpdate, Map.put(u, :device_id, state.device_id))
+      )
+    end)
+  rescue
+    _ -> :ok
+  end
+
+  defp maybe_broadcast_newsletter(_state, _node), do: :ok
 
   # --- Message secrets ------------------------------------------------------
 

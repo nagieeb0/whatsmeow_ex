@@ -243,6 +243,31 @@ defmodule Whatsmeow.Types.Events do
     @type t :: %__MODULE__{device_id: String.t(), reason: term(), notification: struct() | nil}
   end
 
+  defmodule NewsletterLiveUpdate do
+    @moduledoc "New or changed messages in a channel we subscribed to (`Newsletter.subscribe_live_updates`)."
+    defstruct [:device_id, :jid, :timestamp, :messages]
+
+    @type t :: %__MODULE__{
+            device_id: String.t(),
+            jid: term(),
+            timestamp: integer() | nil,
+            messages: list()
+          }
+  end
+
+  defmodule NewsletterUpdate do
+    @moduledoc "A channel membership change pushed as a `mex` notification: `kind` is :join, :leave, :mute_change, :milestone or :reachout_timelock."
+    defstruct [:device_id, :kind, :data, :op_name, :timestamp]
+
+    @type t :: %__MODULE__{
+            device_id: String.t(),
+            kind: atom(),
+            data: map(),
+            op_name: String.t() | nil,
+            timestamp: integer() | nil
+          }
+  end
+
   defmodule MediaRetry do
     @moduledoc """
     The phone answered a `Whatsmeow.Media.Retry.request/5`: decrypt `notification` with the

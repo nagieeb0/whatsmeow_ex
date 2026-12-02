@@ -398,4 +398,62 @@ defmodule Whatsmeow.NewsletterTest do
       assert log =~ "failed to unmarshal newsletter message"
     end
   end
+
+  # notification.go:414 / :443
+  describe "channel push notifications" do
+    defp msg_node do
+      plain = WAWebProtobufsE2E.Message.encode(%WAWebProtobufsE2E.Message{conversation: "live"})
+
+      Node.new("message", %{"server_id" => "7", "id" => "M7", "t" => "1700000001"}, [
+        Node.new("plaintext", %{}, plain)
+      ])
+    end
+
+    test "live update: messages under <messages> or straight under <live_updates>" do
+      nested =
+        Node.new(
+          "notification",
+          %{"type" => "newsletter", "from" => "123@newsletter", "t" => "1700000002"},
+          [
+            Node.new("live_updates", %{}, [Node.new("messages", %{}, [msg_node()])])
+          ]
+        )
+
+      flat =
+        Node.new("notification", %{"type" => "newsletter"}, [
+          Node.new("live_updates", %{}, [msg_node()])
+        ])
+
+      assert %{jid: "123@newsletter", timestamp: 1_700_000_002, messages: [%Message{server_id: 7}]} =
+               Newsletter.parse_live_update(nested)
+
+      assert %{messages: [%Message{server_id: 7}]} = Newsletter.parse_live_update(flat)
+    end
+
+    test "mex: known kinds parsed, unknown and broken JSON skipped" do
+      join =
+        Jason.encode!(%{
+          "data" => %{"xwa2_notify_newsletter_on_join" => %{"id" => "123@newsletter"}}
+        })
+
+      other = Jason.encode!(%{"data" => %{"xwa2_something_new" => %{}}})
+
+      node =
+        Node.new("notification", %{"type" => "mex", "t" => "1700000003"}, [
+          Node.new("update", %{"op_name" => "NotificationNewsletterJoin"}, join),
+          Node.new("update", %{}, other),
+          Node.new("update", %{}, "not json")
+        ])
+
+      assert [
+               %{
+                 kind: :join,
+                 data: %{"id" => "123@newsletter"},
+                 op_name: "NotificationNewsletterJoin",
+                 timestamp: 1_700_000_003
+               }
+             ] =
+               Newsletter.parse_mex_notification(node)
+    end
+  end
 end
