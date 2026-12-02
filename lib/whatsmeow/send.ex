@@ -1921,6 +1921,51 @@ defmodule Whatsmeow.Send do
     _ -> nil
   end
 
+  # Go's retry reply (`retry.go:366-397`) is not a normal send: `to` is the device that asked,
+  # `recipient` the chat when that device is ours, `device_fanout="false"`, and ONE `<enc count>`.
+  # Reusing the send shape (`to` = chat, `<participants>`) got a 400 for our own phone's retry.
+  @doc false
+  @spec build_retry_message_node(
+          JID.t(),
+          JID.t(),
+          String.t(),
+          binary(),
+          String.t(),
+          Device.t(),
+          String.t(),
+          term()
+        ) ::
+          Node.t()
+  def build_retry_message_node(
+        %JID{} = asker,
+        %JID{} = chat,
+        msg_id,
+        envelope,
+        enc_type,
+        device,
+        msg_type,
+        message
+      ) do
+    attrs =
+      %{
+        "to" => asker,
+        "type" => msg_type,
+        "id" => msg_id,
+        "t" => Integer.to_string(System.os_time(:second)),
+        "device_fanout" => "false"
+      }
+      |> then(fn a ->
+        if own_user?(device, asker) and not own_user?(device, chat),
+          do: Map.put(a, "recipient", JID.to_non_ad(chat)),
+          else: a
+      end)
+
+    enc = Node.new("enc", %{"v" => "2", "type" => enc_type, "count" => "1"}, envelope)
+    identity = if enc_type == "pkmsg", do: [device_identity_node(device)], else: []
+
+    Node.new("message", attrs, [enc | identity] ++ declaration_nodes(msg_type, message))
+  end
+
   defp resend_to_device(server, device, from, peer_jid, plaintext, msg_type, msg_id) do
     Logger.info(
       "[whatsmeow] answering a retry receipt id=#{msg_id} device=#{JID.to_string(from)}",
@@ -1942,6 +1987,21 @@ defmodule Whatsmeow.Send do
             envelope,
             enc_type,
             device
+          )
+
+        Session.send_node(server, node)
+
+      {:ok, envelope, enc_type, _sess} when peer_jid.server != "g.us" ->
+        node =
+          build_retry_message_node(
+            from,
+            peer_jid,
+            msg_id,
+            envelope,
+            enc_type,
+            device,
+            msg_type,
+            decoded(plaintext)
           )
 
         Session.send_node(server, node)
