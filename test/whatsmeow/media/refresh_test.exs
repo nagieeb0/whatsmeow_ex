@@ -12,7 +12,7 @@ defmodule Whatsmeow.Media.RefreshTest do
                tag: "iq",
                attrs: %{
                  "id" => "fixed-id",
-                 "to" => "s.whatsapp.net",
+                 "to" => %Whatsmeow.Types.JID{user: "", server: "s.whatsapp.net"},
                  "type" => "set",
                  "xmlns" => "w:m"
                }

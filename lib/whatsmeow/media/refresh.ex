@@ -25,7 +25,8 @@ defmodule Whatsmeow.Media.Refresh do
   alias Whatsmeow.Media.Conn
   alias Whatsmeow.Session
 
-  @server_jid "s.whatsapp.net"
+  # Typed, as Go's `types.ServerJID`: a plain string is sent as text; some stanzas reject that.
+  @server_jid %Whatsmeow.Types.JID{user: "", server: "s.whatsapp.net"}
 
   @typedoc "Reasons refresh can fail."
   @type error :: :missing_media_conn | :missing_hosts | {:iq, term()} | term()

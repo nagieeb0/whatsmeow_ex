@@ -49,7 +49,8 @@ defmodule Whatsmeow.PreKeys do
   alias Whatsmeow.Signal.Store.Adapter
   alias Whatsmeow.Store.Schemas.{Device, PreKey}
 
-  @server_jid "s.whatsapp.net"
+  # Typed, as Go's `types.ServerJID`: a plain string is sent as text; some stanzas reject that.
+  @server_jid %Whatsmeow.Types.JID{user: "", server: "s.whatsapp.net"}
   @djb_type 0x05
 
   # WhatsApp's published constants (`whatsmeow-main/prekeys.go:27-29`).

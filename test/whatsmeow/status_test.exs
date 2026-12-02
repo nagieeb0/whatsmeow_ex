@@ -15,7 +15,7 @@ defmodule Whatsmeow.StatusTest do
              "id" => "p1",
              "xmlns" => "status",
              "type" => "get",
-             "to" => "s.whatsapp.net"
+             "to" => %Whatsmeow.Types.JID{user: "", server: "s.whatsapp.net"}
            }
 
     assert [%Node{tag: "privacy", content: nil}] = iq.content

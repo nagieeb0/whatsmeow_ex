@@ -81,7 +81,7 @@ defmodule Whatsmeow.PreKeysTest do
       assert attrs["id"] == "fixed-id"
       assert attrs["xmlns"] == "encrypt"
       assert attrs["type"] == "set"
-      assert attrs["to"] == "s.whatsapp.net"
+      assert attrs["to"] == %Whatsmeow.Types.JID{user: "", server: "s.whatsapp.net"}
 
       children = Node.children(iq)
       tags = Enum.map(children, & &1.tag)
