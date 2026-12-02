@@ -25,6 +25,8 @@ defmodule Whatsmeow.Group do
   @namespace "w:g2"
   @group_server_jid "g.us"
   @default_timeout 30_000
+  # group.go:24 `InviteLinkPrefix`.
+  @invite_link_prefix "https://chat.whatsapp.com/"
 
   defmodule Info do
     @moduledoc "Parsed `<group>` node from a `create` / `query` response."
@@ -248,6 +250,134 @@ defmodule Whatsmeow.Group do
     ])
   end
 
+  # group.go:414 `SetGroupAnnounce`.
+  @doc "Build the IQ turning announce-only mode (only admins send) on or off."
+  @spec build_set_announce_iq(JID.t() | String.t(), boolean(), keyword()) :: Node.t()
+  def build_set_announce_iq(group_jid, announce?, opts \\ []) when is_boolean(announce?) do
+    {:ok, jid} = to_group_jid(group_jid)
+    tag = if announce?, do: "announcement", else: "not_announcement"
+    group_iq(opts, jid, "set", [Node.new(tag, %{}, nil)])
+  end
+
+  # group.go:404 `SetGroupLocked`.
+  @doc "Build the IQ locking (only admins edit group info) or unlocking a group."
+  @spec build_set_locked_iq(JID.t() | String.t(), boolean(), keyword()) :: Node.t()
+  def build_set_locked_iq(group_jid, locked?, opts \\ []) when is_boolean(locked?) do
+    {:ok, jid} = to_group_jid(group_jid)
+    tag = if locked?, do: "locked", else: "unlocked"
+    group_iq(opts, jid, "set", [Node.new(tag, %{}, nil)])
+  end
+
+  # group.go:1087 `SetGroupJoinApprovalMode`.
+  @doc "Build the IQ turning admin approval of new members on or off."
+  @spec build_set_join_approval_mode_iq(JID.t() | String.t(), boolean(), keyword()) :: Node.t()
+  def build_set_join_approval_mode_iq(group_jid, on?, opts \\ []) when is_boolean(on?) do
+    {:ok, jid} = to_group_jid(group_jid)
+    state = if on?, do: "on", else: "off"
+
+    group_iq(opts, jid, "set", [
+      Node.new("membership_approval_mode", %{}, [Node.new("group_join", %{"state" => state}, nil)])
+    ])
+  end
+
+  # group.go:1108 `SetGroupMemberAddMode`.
+  @spec build_set_member_add_mode_iq(
+          JID.t() | String.t(),
+          :admin_add | :all_member_add,
+          keyword()
+        ) :: Node.t()
+  @doc "Build the IQ choosing who may add members: `:admin_add` or `:all_member_add`."
+  def build_set_member_add_mode_iq(group_jid, mode, opts \\ [])
+      when mode in [:admin_add, :all_member_add] do
+    {:ok, jid} = to_group_jid(group_jid)
+    group_iq(opts, jid, "set", [Node.new("member_add_mode", %{}, Atom.to_string(mode))])
+  end
+
+  # send.go:679-692, the group branch of `SetDisappearingTimer`.
+  @doc "Build the IQ setting a group's disappearing-messages timer in seconds (0 turns it off)."
+  @spec build_set_disappearing_timer_iq(JID.t() | String.t(), non_neg_integer(), keyword()) ::
+          Node.t()
+  def build_set_disappearing_timer_iq(group_jid, seconds, opts \\ [])
+      when is_integer(seconds) and seconds >= 0 do
+    {:ok, jid} = to_group_jid(group_jid)
+
+    child =
+      if seconds == 0,
+        do: Node.new("not_ephemeral", %{}, nil),
+        else: Node.new("ephemeral", %{"expiration" => Integer.to_string(seconds)}, nil)
+
+    group_iq(opts, jid, "set", [child])
+  end
+
+  # group.go:258 `GetGroupRequestParticipants`.
+  @doc "Build the IQ listing pending requests to join a group."
+  @spec build_get_request_participants_iq(JID.t() | String.t(), keyword()) :: Node.t()
+  def build_get_request_participants_iq(group_jid, opts \\ []) do
+    {:ok, jid} = to_group_jid(group_jid)
+    group_iq(opts, jid, "get", [Node.new("membership_approval_requests", %{}, nil)])
+  end
+
+  # group.go:288 `UpdateGroupRequestParticipants`; Go sends the JIDs as given.
+  @spec build_update_request_participants_iq(
+          JID.t() | String.t(),
+          [JID.t() | String.t()],
+          :approve | :reject,
+          keyword()
+        ) :: Node.t()
+  @doc "Build the IQ approving or rejecting join requests from `participants`."
+  def build_update_request_participants_iq(group_jid, participants, action, opts \\ [])
+      when action in [:approve, :reject] do
+    {:ok, jid} = to_group_jid(group_jid)
+
+    children =
+      Enum.map(participants, fn p ->
+        {:ok, parsed} = to_jid(p)
+        Node.new("participant", %{"jid" => parsed}, nil)
+      end)
+
+    group_iq(opts, jid, "set", [
+      Node.new("membership_requests_action", %{}, [
+        Node.new(Atom.to_string(action), %{}, children)
+      ])
+    ])
+  end
+
+  # group.go:490 `GetGroupInfoFromLink`; a full chat.whatsapp.com URL is accepted.
+  @doc "Build the IQ previewing the group behind an invite link without joining it."
+  @spec build_get_info_from_link_iq(String.t(), keyword()) :: Node.t()
+  def build_get_info_from_link_iq(code, opts \\ []) when is_binary(code) do
+    code = String.replace_prefix(code, @invite_link_prefix, "")
+
+    group_iq(opts, JID.new("", @group_server_jid), "get", [
+      Node.new("invite", %{"code" => code}, nil)
+    ])
+  end
+
+  # group.go:451 `GetGroupInfoFromInvite` (invite *messages*, not links).
+  @spec build_get_info_from_invite_iq(
+          JID.t() | String.t(),
+          JID.t() | String.t(),
+          String.t(),
+          integer(),
+          keyword()
+        ) :: Node.t()
+  @doc "Build the IQ previewing a group from an invite message's code, expiry and inviter."
+  def build_get_info_from_invite_iq(group_jid, inviter, code, expiration, opts \\ [])
+      when is_binary(code) and is_integer(expiration) do
+    {:ok, jid} = to_group_jid(group_jid)
+    {:ok, admin} = to_jid(inviter)
+
+    group_iq(opts, jid, "get", [
+      Node.new("query", %{}, [
+        Node.new(
+          "add_request",
+          %{"code" => code, "expiration" => Integer.to_string(expiration), "admin" => admin},
+          nil
+        )
+      ])
+    ])
+  end
+
   @doc "List every group we are in, members included. Mirrors Go's `GetJoinedGroups`."
   @spec get_joined_groups(pid() | String.t(), keyword()) :: {:ok, [Info.t()]} | {:error, term()}
   def get_joined_groups(session, opts \\ []) do
@@ -403,7 +533,163 @@ defmodule Whatsmeow.Group do
     end
   end
 
+  @doc "Turn announce-only mode on or off. Mirrors Go's `SetGroupAnnounce`."
+  @spec set_group_announce(pid() | String.t(), JID.t() | String.t(), boolean(), keyword()) ::
+          :ok | {:error, term()}
+  def set_group_announce(session, group_jid, announce?, opts \\ []) do
+    one_shot(session, build_set_announce_iq(group_jid, announce?, opts), opts)
+  end
+
+  @doc "Lock or unlock group info editing. Mirrors Go's `SetGroupLocked`."
+  @spec set_group_locked(pid() | String.t(), JID.t() | String.t(), boolean(), keyword()) ::
+          :ok | {:error, term()}
+  def set_group_locked(session, group_jid, locked?, opts \\ []) do
+    one_shot(session, build_set_locked_iq(group_jid, locked?, opts), opts)
+  end
+
+  @spec set_group_join_approval_mode(
+          pid() | String.t(),
+          JID.t() | String.t(),
+          boolean(),
+          keyword()
+        ) :: :ok | {:error, term()}
+  @doc "Turn admin approval of join requests on or off. Mirrors Go's `SetGroupJoinApprovalMode`."
+  def set_group_join_approval_mode(session, group_jid, on?, opts \\ []) do
+    one_shot(session, build_set_join_approval_mode_iq(group_jid, on?, opts), opts)
+  end
+
+  @spec set_group_member_add_mode(
+          pid() | String.t(),
+          JID.t() | String.t(),
+          :admin_add | :all_member_add,
+          keyword()
+        ) :: :ok | {:error, term()}
+  @doc "Choose who may add members. Mirrors Go's `SetGroupMemberAddMode`."
+  def set_group_member_add_mode(session, group_jid, mode, opts \\ []) do
+    one_shot(session, build_set_member_add_mode_iq(group_jid, mode, opts), opts)
+  end
+
+  @spec set_disappearing_timer(
+          pid() | String.t(),
+          JID.t() | String.t(),
+          non_neg_integer(),
+          keyword()
+        ) :: :ok | {:error, term()}
+  @doc "Set a group's disappearing-messages timer in seconds. Mirrors Go's `SetDisappearingTimer` for groups."
+  def set_disappearing_timer(session, group_jid, seconds, opts \\ []) do
+    case one_shot(session, build_set_disappearing_timer_iq(group_jid, seconds, opts), opts) do
+      {:error, {:iq_error, 400, _}} -> {:error, :invalid_disappearing_timer}
+      other -> other
+    end
+  end
+
+  @doc "Set a group's photo (a JPEG) or remove it with `nil`. Mirrors Go's `SetGroupPhoto`."
+  @spec set_group_photo(pid() | String.t(), JID.t() | String.t(), binary() | nil, keyword()) ::
+          {:ok, String.t() | :removed} | {:error, term()}
+  def set_group_photo(session, group_jid, jpeg, opts \\ []) do
+    with {:ok, jid} <- to_group_jid(group_jid) do
+      Whatsmeow.Profile.set_profile_picture(session, jpeg, Keyword.put(opts, :target, jid))
+    end
+  end
+
+  @doc "List pending join requests as `%{jid, requested_at}`. Mirrors Go's `GetGroupRequestParticipants`."
+  @spec get_group_request_participants(pid() | String.t(), JID.t() | String.t(), keyword()) ::
+          {:ok, [%{jid: JID.t() | nil, requested_at: integer() | nil}]} | {:error, term()}
+  def get_group_request_participants(session, group_jid, opts \\ []) do
+    iq = build_get_request_participants_iq(group_jid, opts)
+
+    with {:ok, resp} <- request(session, iq, opts) do
+      parse_request_participants(resp)
+    end
+  end
+
+  @spec update_group_request_participants(
+          pid() | String.t(),
+          JID.t() | String.t(),
+          [JID.t() | String.t()],
+          :approve | :reject,
+          keyword()
+        ) :: {:ok, [map()]} | {:error, term()}
+  @doc "Approve or reject join requests. Mirrors Go's `UpdateGroupRequestParticipants`."
+  def update_group_request_participants(session, group_jid, participants, action, opts \\ []) do
+    iq = build_update_request_participants_iq(group_jid, participants, action, opts)
+
+    with {:ok, resp} <- request(session, iq, opts) do
+      parse_request_action(resp, action)
+    end
+  end
+
+  @doc "Preview the group behind an invite link without joining. Mirrors Go's `GetGroupInfoFromLink`."
+  @spec get_group_info_from_link(pid() | String.t(), String.t(), keyword()) ::
+          {:ok, Info.t()} | {:error, term()}
+  def get_group_info_from_link(session, code, opts \\ []) do
+    case request(session, build_get_info_from_link_iq(code, opts), opts) do
+      {:ok, resp} -> group_child(resp)
+      {:error, {:iq_error, 410, _}} -> {:error, :invite_link_revoked}
+      {:error, {:iq_error, 406, _}} -> {:error, :invite_link_invalid}
+      err -> err
+    end
+  end
+
+  @spec get_group_info_from_invite(
+          pid() | String.t(),
+          JID.t() | String.t(),
+          JID.t() | String.t(),
+          String.t(),
+          integer(),
+          keyword()
+        ) :: {:ok, Info.t()} | {:error, term()}
+  @doc "Preview a group from an invite message. Mirrors Go's `GetGroupInfoFromInvite`."
+  def get_group_info_from_invite(session, group_jid, inviter, code, expiration, opts \\ []) do
+    iq = build_get_info_from_invite_iq(group_jid, inviter, code, expiration, opts)
+
+    with {:ok, resp} <- request(session, iq, opts) do
+      group_child(resp)
+    end
+  end
+
+  defp group_child(resp) do
+    case Node.get_child(resp, "group") do
+      %Node{} = group -> {:ok, parse_group_node(group)}
+      nil -> {:error, :missing_group_node}
+    end
+  end
+
   # --- Parsers ---------------------------------------------------------------
+
+  # group.go:265-278.
+  @doc "Parse a join-request list reply into `[%{jid, requested_at}]`."
+  @spec parse_request_participants(Node.t()) ::
+          {:ok, [%{jid: JID.t() | nil, requested_at: integer() | nil}]} | {:error, term()}
+  def parse_request_participants(%Node{} = resp) do
+    case Node.get_child(resp, "membership_approval_requests") do
+      %Node{} = requests ->
+        {:ok,
+         requests
+         |> Node.get_children("membership_approval_request")
+         |> Enum.map(fn req ->
+           %{
+             jid: parse_jid_attr(Node.attr(req, "jid")),
+             requested_at: coerce_int(Node.attr(req, "request_time"))
+           }
+         end)}
+
+      nil ->
+        {:error, :missing_membership_approval_requests}
+    end
+  end
+
+  # group.go:305-321.
+  @doc "Parse an approve / reject reply into the participants it touched (`:error` set per failure)."
+  @spec parse_request_action(Node.t(), :approve | :reject) :: {:ok, [map()]} | {:error, term()}
+  def parse_request_action(%Node{} = resp, action) when action in [:approve, :reject] do
+    with %Node{} = req <- Node.get_child(resp, "membership_requests_action"),
+         %Node{} = done <- Node.get_child(req, Atom.to_string(action)) do
+      {:ok, done |> Node.get_children("participant") |> Enum.map(&parse_participant/1)}
+    else
+      nil -> {:error, :missing_membership_requests_action}
+    end
+  end
 
   @doc "Parse a `<group>` node into a `%Info{}`."
   @spec parse_group_node(Node.t()) :: Info.t()
@@ -450,7 +736,9 @@ defmodule Whatsmeow.Group do
           "admin" -> :admin
           "superadmin" -> :super_admin
           _ -> :member
-        end
+        end,
+      # group.go:728: non-zero `error` marks a participant the change failed for.
+      error: coerce_int(Node.attr(node, "error"))
     }
   end
 
@@ -467,12 +755,16 @@ defmodule Whatsmeow.Group do
   end
 
   defp one_shot(session, iq, opts) do
-    timeout = Keyword.get(opts, :timeout, @default_timeout)
-
-    case Session.send_iq(session, iq, timeout) do
+    case request(session, iq, opts) do
       {:ok, _} -> :ok
       err -> err
     end
+  end
+
+  defp request(session, iq, opts) do
+    session
+    |> Session.send_iq(iq, Keyword.get(opts, :timeout, @default_timeout))
+    |> IQ.check()
   end
 
   defp to_jid(%JID{} = j), do: {:ok, j}

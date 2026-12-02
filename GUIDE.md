@@ -1141,14 +1141,14 @@ Audited 2026-12-02 against every `wacli` (Go whatsmeow) command. Status: ✅ cal
 | `contacts save` · `profile set-name` | needs app-state write | ❌ |
 | app-state **read** (other devices' archive / pin / mute / names) | `AppState.Sync.fetch_patches` + `Decode` + `LTHash`; sync keys from the phone (`APP_STATE_SYNC_KEY_SHARE`) are never stored, no per-collection version/hash state, no `server_sync` trigger | 🟡 codec only |
 | `contacts check` · `resolve` | `User.is_on_whatsapp/2` · `User.resolve_lid` / `LidMap` | ✅ |
-| `profile get-about` / `set-about` | — (`<iq xmlns="status">`) | ❌ |
-| `profile picture-info` / `set-picture` / `remove-picture` | — (`w:profile:picture`) | ❌ |
-| `profile business` | — (`w:biz`) | ❌ |
+| `profile get-about` / `set-about` | `User.get_user_info/3` (`:status`) · `Profile.set_status_message/3` (`w:mex` mutation) | ✅ (not yet exercised live) |
+| `profile picture-info` / `set-picture` / `remove-picture` | `Profile.get_profile_picture_info/3` · `Profile.set_profile_picture/3` (JPEG; `nil` removes) · group photo: `Group.set_group_photo/4` | ✅ (not yet exercised live) |
+| `profile business` | `Profile.get_business_profile/3` | ✅ (not yet exercised live) |
 | `groups create/info/rename/topic/leave/join/participants` | `Group.*` (add / remove / promote / demote) | ✅ (not yet exercised live) |
 | `groups invite` (link, reset) | `Group.get_invite_link(reset?: true)` | ✅ |
 | `groups refresh` (joined list) | `Group.get_joined_groups/2` | ✅ |
-| `groups announce-only` / `locked` | create-time flag only; no set IQ | ❌ |
-| `groups requests` (list / approve / reject) | — | ❌ |
+| `groups announce-only` / `locked` | `Group.set_group_announce/4` · `Group.set_group_locked/4` | ✅ (not yet exercised live) |
+| `groups requests` (list / approve / reject) | `Group.get_group_request_participants/3` · `Group.update_group_request_participants/5` (`:approve` / `:reject`) | ✅ (not yet exercised live) |
 | `channels list/info/join/leave` | `Newsletter`: live-updates, reactions, mark-viewed; no MEX query | ❌ |
 | `history backfill` (on demand) | `Send.send_peer_message/3` exists; no `HISTORY_SYNC_ON_DEMAND` builder | 🟡 |
 | initial history sync | `HistorySync.download` + `store_side_effects`, wired in `Session` | ✅ |

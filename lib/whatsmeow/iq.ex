@@ -35,6 +35,33 @@ defmodule Whatsmeow.IQ do
   @spec generate_id() :: String.t()
   def generate_id, do: Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
 
+  # `send_iq/3` hands error replies back as `{:ok, node}`; this is the
+  # `type="error"` branch of Go's `sendIQ` (request.go:174 → errors.go:204 `parseIQError`).
+  @doc "Turn an `<iq type=\"error\">` reply into `{:error, {:iq_error, code, text}}`; pass anything else through."
+  @spec check({:ok, Node.t()} | {:error, term()}) :: {:ok, Node.t()} | {:error, term()}
+  def check({:ok, %Node{tag: "iq", attrs: %{"type" => "error"}} = resp}) do
+    case Node.get_child(resp, "error") do
+      %Node{} = err ->
+        {:error, {:iq_error, error_code(Node.attr(err, "code")), Node.attr(err, "text")}}
+
+      nil ->
+        {:error, {:iq_error, nil, nil}}
+    end
+  end
+
+  def check(other), do: other
+
+  defp error_code(code) when is_integer(code), do: code
+
+  defp error_code(code) when is_binary(code) do
+    case Integer.parse(code) do
+      {n, ""} -> n
+      _ -> nil
+    end
+  end
+
+  defp error_code(_), do: nil
+
   @doc """
   Build the keepalive ping IQ: `<iq xmlns="w:p" type="get" to="s.whatsapp.net" id="…"/>`.
   WhatsApp's server closes idle WebSocket conns after ~30 s — sending

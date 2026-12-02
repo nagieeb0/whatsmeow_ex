@@ -144,4 +144,23 @@ defmodule Whatsmeow.IQTest do
       assert :binary.match(bytes, <<250>>) != :nomatch
     end
   end
+
+  # errors.go:204 parseIQError
+  describe "check/1" do
+    test "an error reply becomes {:error, {:iq_error, code, text}}" do
+      err =
+        Node.new("iq", %{"type" => "error", "id" => "1"}, [
+          Node.new("error", %{"code" => "404", "text" => "item-not-found"})
+        ])
+
+      assert {:error, {:iq_error, 404, "item-not-found"}} = IQ.check({:ok, err})
+      assert {:error, {:iq_error, nil, nil}} = IQ.check({:ok, Node.new("iq", %{"type" => "error"})})
+    end
+
+    test "results and transport errors pass through" do
+      ok = {:ok, Node.new("iq", %{"type" => "result"})}
+      assert IQ.check(ok) == ok
+      assert IQ.check({:error, :timeout}) == {:error, :timeout}
+    end
+  end
 end
