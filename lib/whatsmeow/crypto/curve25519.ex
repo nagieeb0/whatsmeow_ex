@@ -37,7 +37,7 @@ defmodule Whatsmeow.Crypto.Curve25519 do
   """
   @spec public_for(private_key) :: public_key
   def public_for(private) when byte_size(private) == 32 do
-    {pub, ^private} = :crypto.generate_key(:ecdh, :x25519, private)
+    {<<_::256>> = pub, ^private} = :crypto.generate_key(:ecdh, :x25519, private)
     pub
   end
 end

@@ -55,7 +55,7 @@ defmodule Whatsmeow.Testing do
       plausible JID is fabricated if omitted, so no database is needed
     * `:jid` — our own JID, when you only want to override that
   """
-  @spec start_offline(keyword()) :: {:ok, pid()} | {:error, term()}
+  @spec start_offline(keyword()) :: {:ok, pid()} | :ignore | {:error, term()}
   def start_offline(opts \\ []) do
     device_id = Keyword.get_lazy(opts, :device_id, &generate_device_id/0)
     device = Keyword.get_lazy(opts, :device, fn -> fake_device(device_id, opts) end)
@@ -80,7 +80,7 @@ defmodule Whatsmeow.Testing do
     * `:push_name` — the sender's display name
     * `:timestamp` — a `DateTime`; defaults to now
   """
-  @spec deliver_text(pid() | String.t(), keyword()) :: :ok
+  @spec deliver_text(pid() | String.t(), keyword()) :: :ok | {:error, term()}
   def deliver_text(session, opts) do
     from = opts |> Keyword.fetch!(:from) |> to_jid!()
     text = Keyword.fetch!(opts, :text)
@@ -96,7 +96,8 @@ defmodule Whatsmeow.Testing do
 
   Takes the same options as `deliver_text/2` minus `:text`.
   """
-  @spec deliver(pid() | String.t(), WAWebProtobufsE2E.Message.t(), keyword()) :: :ok
+  @spec deliver(pid() | String.t(), WAWebProtobufsE2E.Message.t(), keyword()) ::
+          :ok | {:error, term()}
   def deliver(session, %WAWebProtobufsE2E.Message{} = payload, opts) do
     from = opts |> Keyword.fetch!(:from) |> to_jid!()
     chat = opts |> Keyword.get(:chat, from) |> to_jid!()

@@ -59,6 +59,7 @@ defmodule Whatsmeow.Signal.Decrypt do
           | :no_group_session
           | :no_chat
           | :no_sender
+          | {:crash, String.t()}
           | WireDecrypt.error()
           | GroupDecrypt.error()
 

@@ -217,7 +217,6 @@ defmodule Whatsmeow.PreKeys do
   defp from_content(content) when is_binary(content) and byte_size(content) in 1..4,
     do: {:ok, :binary.decode_unsigned(content, :big)}
 
-  defp from_content(content) when is_integer(content) and content >= 0, do: {:ok, content}
   defp from_content(_content), do: {:error, :unreadable_count}
 
   @doc false

@@ -317,7 +317,7 @@ defmodule Whatsmeow.PairCode do
 
   Returns the on-the-wire bytes: `<<bundle_salt::32, nonce::12, ciphertext+tag::*>>`.
   """
-  @spec wrap_key_bundle(binary(), binary(), binary(), binary(), binary()) :: binary()
+  @spec wrap_key_bundle(binary(), binary(), binary(), binary(), map()) :: binary()
   def wrap_key_bundle(
         ephemeral_shared_secret,
         our_identity_pub,

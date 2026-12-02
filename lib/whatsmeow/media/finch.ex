@@ -42,16 +42,16 @@ defmodule Whatsmeow.Media.Finch do
   @finch_name Application.compile_env(:whatsmeow_ex, :finch_name, Whatsmeow.Finch)
 
   @type stream_acc :: term()
-  @type stream_fun :: (Finch.stream_message(), stream_acc() -> stream_acc())
+  @type stream_fun :: Finch.stream(stream_acc())
 
   @doc """
   Perform a streaming GET. `fun` receives `{:status, code}`,
   `{:headers, headers}`, and `{:data, binary}` messages.
 
-  Returns `{:ok, final_acc}` or `{:error, reason}`.
+  Returns `{:ok, final_acc}`, or `{:error, reason, acc_so_far}` as `Finch.stream/5` does.
   """
   @spec stream_get(String.t(), stream_fun(), stream_acc(), keyword()) ::
-          {:ok, stream_acc()} | {:error, term()}
+          {:ok, stream_acc()} | {:error, Finch.error(), stream_acc()}
   def stream_get(url, fun, acc0, opts \\ []) when is_binary(url) and is_function(fun, 2) do
     headers = Keyword.get(opts, :headers, [])
 
@@ -99,7 +99,6 @@ defmodule Whatsmeow.Media.Finch do
       # existed and a mid-transfer error arrived at `fetch_one/2` as a shape its
       # `case` had no clause for — a second, quieter version of the same bug.
       {:error, error, _partial} -> {:error, error}
-      err -> err
     end
   end
 end

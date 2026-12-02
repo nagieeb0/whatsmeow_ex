@@ -76,7 +76,7 @@ defmodule Whatsmeow.Signal.WireDecrypt do
       verify_and_decrypt(sess, message_key, mac, mac_input, msg_no_djb, our_id_pub, their_id_pub)
     else
       nil -> {:error, :bad_ratchet_key}
-      err -> err
+      {:error, _} = err -> err
     end
   end
 
@@ -123,7 +123,7 @@ defmodule Whatsmeow.Signal.WireDecrypt do
       {:ok, plain, sess, pkmsg}
     else
       nil -> {:error, :missing_prekey}
-      err -> err
+      {:error, _} = err -> err
     end
   end
 

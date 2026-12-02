@@ -56,7 +56,7 @@ defmodule Whatsmeow.Transport.CertVerifier do
     root_pub = Keyword.get(opts, :root_pub, root_pub())
     now_unix = Keyword.get(opts, :now, System.system_time(:second))
 
-    with {:ok, %CertChain{intermediate: inter, leaf: leaf}} <- decode_chain(cert_chain_bin),
+    with {:ok, inter, leaf} <- decode_chain(cert_chain_bin),
          {:ok, inter_details_raw, inter_sig} <- extract(inter),
          {:ok, leaf_details_raw, leaf_sig} <- extract(leaf),
          :ok <- sig_length(inter_sig),
@@ -86,14 +86,17 @@ defmodule Whatsmeow.Transport.CertVerifier do
 
   # --- internals ------------------------------------------------------------
 
+  # Returns the two certs, not the struct: `decode/1` is typed `struct()`, and a
+  # struct pattern in the `with` above would look like it can fall through.
   defp decode_chain(bin) do
-    {:ok, CertChain.decode(bin)}
+    %CertChain{intermediate: inter, leaf: leaf} = CertChain.decode(bin)
+    {:ok, inter, leaf}
   rescue
     _ -> {:error, :malformed_cert}
   end
 
   defp decode_details(bin) do
-    {:ok, NestedDetails.decode(bin)}
+    {:ok, %NestedDetails{} = NestedDetails.decode(bin)}
   rescue
     _ -> {:error, :malformed_cert}
   end

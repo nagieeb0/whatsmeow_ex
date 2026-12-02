@@ -15,7 +15,7 @@ defmodule Whatsmeow.Binary.Encoder do
   Encode `node` to its wire representation as iodata. Use
   `:erlang.iolist_to_binary/1` if you need a flat binary.
   """
-  @spec encode(Node.t()) :: iodata()
+  @spec encode(Node.t()) :: iolist()
   def encode(%Node{} = node) do
     [0, encode_node(node)]
   end

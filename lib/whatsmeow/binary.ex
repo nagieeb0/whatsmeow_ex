@@ -21,6 +21,6 @@ defmodule Whatsmeow.Binary do
   defdelegate encode(node), to: Encoder, as: :encode_binary
 
   @doc "Encode a `Node` to iodata."
-  @spec encode_iodata(Node.t()) :: iodata()
+  @spec encode_iodata(Node.t()) :: iolist()
   defdelegate encode_iodata(node), to: Encoder, as: :encode
 end

@@ -1822,8 +1822,6 @@ defmodule Whatsmeow.Send do
     _ -> nil
   end
 
-  defp decoded(_plaintext), do: nil
-
   defp resend_to_device(server, device, from, peer_jid, plaintext, msg_type, msg_id) do
     Logger.info(
       "[whatsmeow] answering a retry receipt id=#{msg_id} device=#{JID.to_string(from)}",

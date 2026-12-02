@@ -22,15 +22,17 @@ defmodule Whatsmeow.Crypto.ChaCha20Poly1305 do
   def encrypt(key, iv, plaintext, aad)
       when byte_size(key) == 32 and byte_size(iv) == 12 and is_binary(plaintext) and
              is_binary(aad) do
-    :crypto.crypto_one_time_aead(
-      :chacha20_poly1305,
-      key,
-      iv,
-      plaintext,
-      aad,
-      @tag_bytes,
-      true
-    )
+    # Encrypting always yields `{ct, tag}`; the match narrows OTP's encrypt-or-decrypt spec.
+    {_ct, _tag} =
+      :crypto.crypto_one_time_aead(
+        :chacha20_poly1305,
+        key,
+        iv,
+        plaintext,
+        aad,
+        @tag_bytes,
+        true
+      )
   end
 
   @doc """

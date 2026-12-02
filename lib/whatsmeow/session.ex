@@ -441,10 +441,7 @@ defmodule Whatsmeow.Session do
   """
   @spec connected?(pid() | String.t()) :: boolean()
   def connected?(server) do
-    case info(server) do
-      %{status: status} -> status in [:connected, :authenticated]
-      _ -> false
-    end
+    info(server).status in [:connected, :authenticated]
   rescue
     _ -> false
   catch
@@ -2094,7 +2091,7 @@ defmodule Whatsmeow.Session do
 
   defp primary_device?(info) do
     case info.participant || info.from do
-      %Whatsmeow.Types.JID{device: d} -> d in [0, nil]
+      %Whatsmeow.Types.JID{device: d} -> d == 0
       _ -> false
     end
   end
@@ -2166,7 +2163,7 @@ defmodule Whatsmeow.Session do
   defp maybe_store_message_secret(state, %{raw: raw}, info) do
     with our_jid when is_binary(our_jid) <- own_jid_string(state),
          secret when is_binary(secret) and byte_size(secret) > 0 <- message_secret(raw) do
-      chat = info.from && JID.to_string(info.from)
+      chat = JID.to_string(info.from)
 
       sender =
         cond do

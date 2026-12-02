@@ -159,7 +159,7 @@ defmodule Whatsmeow.AppState do
   # may keep its mutations there too (`appstate/decode.go:39-96`).
   defp resolve_external(session, %PatchList{} = list) do
     with {:ok, snapshot} <- download_snapshot(session, list.snapshot),
-         {:ok, patches} <- download_patches(session, list.patches || []) do
+         {:ok, patches} <- download_patches(session, list.patches) do
       {:ok, %PatchList{list | snapshot: snapshot, patches: patches}}
     end
   end

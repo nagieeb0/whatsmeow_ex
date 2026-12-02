@@ -9,6 +9,9 @@ defmodule Whatsmeow.Store.Schemas.Device do
   use Ecto.Schema
   import Ecto.Changeset
 
+  @typedoc "A persisted device row."
+  @type t :: %__MODULE__{}
+
   @primary_key {:jid, :string, []}
   schema "whatsmeow_device" do
     field(:client_id, :string)
