@@ -354,7 +354,7 @@ defmodule Whatsmeow.Send.Group do
 
     case User.get_user_devices(server, participants, timeout: timeout) do
       {:ok, devices} ->
-        filtered = strip_own_and_hosted(devices, device.jid)
+        filtered = strip_own_and_hosted(devices, device)
 
         case filtered do
           [] -> {:error, :no_devices_resolved}
@@ -366,13 +366,15 @@ defmodule Whatsmeow.Send.Group do
     end
   end
 
-  defp strip_own_and_hosted(devices, %JID{} = own_jid) do
-    own_user = own_jid.user
-    own_device = own_jid.device
+  # This device under both of its names: a LID group lists us as `<lid>:<device>`. It was handed
+  # `device.jid`, a string, where it matched only a `%JID{}`: every group send crashed here.
+  @doc false
+  @spec strip_own_and_hosted([JID.t()], Device.t()) :: [JID.t()]
+  def strip_own_and_hosted(devices, %Device{jid: jid, lid: lid}) do
+    own =
+      for s <- [jid, lid], is_binary(s), {:ok, %JID{} = j} <- [JID.parse(s)], do: {j.user, j.device}
 
-    Enum.reject(devices, fn ad ->
-      hosted_server?(ad.server) or (ad.user == own_user and ad.device == own_device)
-    end)
+    Enum.reject(devices, fn ad -> hosted_server?(ad.server) or {ad.user, ad.device} in own end)
   end
 
   defp hosted_server?(server),

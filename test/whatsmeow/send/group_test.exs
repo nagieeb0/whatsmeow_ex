@@ -195,4 +195,23 @@ defmodule Whatsmeow.Send.GroupTest do
       assert <<0x33, _rest::binary>> = wire
     end
   end
+
+  # Live: every group send crashed here (it was given device.jid, a string).
+  describe "strip_own_and_hosted/2" do
+    test "drops this device under its PN and LID names, keeps our other devices" do
+      device = %Whatsmeow.Store.Schemas.Device{
+        jid: "966511792082:23@s.whatsapp.net",
+        lid: "132680784040127:23@lid"
+      }
+
+      devices =
+        Enum.map(
+          ~w(132680784040127:23@lid 132680784040127@lid 184142562087139:69@lid),
+          &JID.parse!/1
+        )
+
+      assert Group.strip_own_and_hosted(devices, device) |> Enum.map(&JID.to_string/1) ==
+               ["132680784040127@lid", "184142562087139:69@lid"]
+    end
+  end
 end

@@ -72,6 +72,20 @@ defmodule Whatsmeow.GroupTest do
     end
   end
 
+  describe "parse_group_node/1 jid" do
+    test "a bare id becomes a g.us JID, as Go's NewJID(id, GroupServer)" do
+      node = Node.new("group", %{"id" => "120363432711947716"}, [])
+
+      assert %Info{jid: %JID{user: "120363432711947716", server: "g.us"}} =
+               Group.parse_group_node(node)
+    end
+
+    test "a full JID is kept" do
+      node = Node.new("group", %{"jid" => "120363432711947716@g.us"}, [])
+      assert %Info{jid: %JID{server: "g.us"}} = Group.parse_group_node(node)
+    end
+  end
+
   describe "parse_group_node/1 addressing_mode" do
     test "reads the LID addressing mode off the <group>" do
       node = Node.new("group", %{"id" => "120363000000000001", "addressing_mode" => "lid"}, [])

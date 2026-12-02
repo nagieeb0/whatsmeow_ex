@@ -672,7 +672,7 @@ defmodule Whatsmeow.Group do
   @spec parse_group_node(Node.t()) :: Info.t()
   def parse_group_node(%Node{} = node) do
     %Info{
-      jid: parse_jid_attr(Node.attr(node, "id") || Node.attr(node, "jid")),
+      jid: group_jid_attr(Node.attr(node, "id") || Node.attr(node, "jid")),
       owner: parse_jid_attr(Node.attr(node, "creator")),
       name: maybe_text(Node.get_child(node, "subject")) || Node.attr(node, "subject"),
       name_set_at: coerce_int(Node.attr(node, "s_t")),
@@ -764,6 +764,14 @@ defmodule Whatsmeow.Group do
   end
 
   defp to_group_jid(_), do: {:error, :not_a_group_jid}
+
+  # The server sends a group's `id` bare ("120363…"); Go builds it as `NewJID(id, GroupServer)`.
+  # Parsed as it came, every Info.jid had no server: a send to it took the 1:1 path and failed.
+  defp group_jid_attr(id) when is_binary(id) and id != "" do
+    if String.contains?(id, "@"), do: parse_jid_attr(id), else: %JID{user: id, server: "g.us"}
+  end
+
+  defp group_jid_attr(other), do: parse_jid_attr(other)
 
   defp parse_jid_attr(nil), do: nil
   defp parse_jid_attr(%JID{} = j), do: j
