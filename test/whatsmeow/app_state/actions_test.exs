@@ -83,7 +83,12 @@ defmodule Whatsmeow.AppState.ActionsTest do
   test "send IQ shape is Go's sendAppState" do
     iq = AppState.build_send_iq("regular_low", 7, "BYTES", id: "x")
 
-    assert %{"xmlns" => "w:sync:app:state", "type" => "set", "to" => "s.whatsapp.net", "id" => "x"} =
+    assert %{
+             "xmlns" => "w:sync:app:state",
+             "type" => "set",
+             "to" => %Whatsmeow.Types.JID{user: "", server: "s.whatsapp.net"},
+             "id" => "x"
+           } =
              iq.attrs
 
     assert [

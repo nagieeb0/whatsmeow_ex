@@ -23,7 +23,8 @@ defmodule Whatsmeow.Group do
   alias Whatsmeow.Types.JID
 
   @namespace "w:g2"
-  @group_server_jid "g.us"
+  # Typed, as Go's `types.GroupServerJID` (see `Whatsmeow.IQ` on plain-string targets).
+  @group_server_jid %Whatsmeow.Types.JID{user: "", server: "g.us"}
   @default_timeout 30_000
   # group.go:24 `InviteLinkPrefix`.
   @invite_link_prefix "https://chat.whatsapp.com/"
@@ -71,76 +72,50 @@ defmodule Whatsmeow.Group do
 
   # --- Builders --------------------------------------------------------------
 
-  @doc """
-  Build the `<iq xmlns="w:g2" type="set">` that creates a new group.
-
-  `participants` is a list of `JID.t() | String.t()` (non-AD user JIDs).
-  Don't include our own JID — the server adds it implicitly.
-
-  Mirrors Go's `CreateGroup` (`group.go:56`). The full Go variant supports
-  community / parent / linked-parent / ephemeral / locked / announce
-  modifiers via the `ReqCreateGroup` struct; this builder accepts them
-  through `opts`:
-
-  * `:create_key` — dedup key for the resulting `JoinedGroup` event
-  * `:announce?` — true for announcement-only groups
-  * `:locked?`   — true to lock the subject/photo to admins
-  * `:ephemeral_seconds` — disappearing-message default for the new group
-  """
+  # Go's `CreateGroup` (`group.go:57-146`), child for child and in its order: participants,
+  # `member_add_mode`, `locked`?, `announcement`?, `ephemeral` (expiration 0 when off: Go always
+  # sends it), `membership_approval_mode`. Opts: `:announce?`, `:locked?`, `:ephemeral_seconds`,
+  # `:join_approval?`, `:member_add_mode` ("all_member_add" | "admin_add"), `:create_key` (an old
+  # `key` attribute Go no longer sends; only added if given). Leave our own JID out: the server adds
+  # it. Not ported: Go's per-participant `<privacy>` token and LID `phone_number` (need a lookup).
+  @doc "Build the `w:g2` `set` IQ that creates a group named `name` with `participants`."
   @spec build_create_iq(String.t(), [JID.t() | String.t()], keyword()) :: Node.t()
   def build_create_iq(name, participants, opts \\ []) when is_binary(name) do
-    create_key = Keyword.get(opts, :create_key) || generate_create_key()
-
-    base_children =
+    participant_nodes =
       Enum.map(participants, fn p ->
         {:ok, jid} = to_jid(p)
         Node.new("participant", %{"jid" => JID.to_non_ad(jid)}, nil)
       end)
 
-    extras = []
-
-    extras =
-      if Keyword.get(opts, :announce?, false),
-        do: extras ++ [Node.new("announcement", %{}, nil)],
-        else: extras
-
-    extras =
-      if Keyword.get(opts, :locked?, false),
-        do: extras ++ [Node.new("locked", %{}, nil)],
-        else: extras
-
-    extras =
+    ephemeral =
       case Keyword.get(opts, :ephemeral_seconds) do
         n when is_integer(n) and n > 0 ->
-          extras ++
-            [
-              Node.new(
-                "ephemeral",
-                %{"expiration" => Integer.to_string(n), "trigger" => "1"},
-                nil
-              )
-            ]
+          Node.new("ephemeral", %{"expiration" => Integer.to_string(n), "trigger" => "1"}, nil)
 
         _ ->
-          extras
+          Node.new("ephemeral", %{"expiration" => "0"}, nil)
       end
 
-    Node.new(
-      "iq",
-      %{
-        "id" => Keyword.get(opts, :id) || IQ.generate_id(),
-        "to" => @group_server_jid,
-        "type" => "set",
-        "xmlns" => @namespace
-      },
-      [
-        Node.new(
-          "create",
-          %{"subject" => name, "key" => create_key},
-          base_children ++ extras
-        )
-      ]
-    )
+    approval = if Keyword.get(opts, :join_approval?, false), do: "on", else: "off"
+
+    children =
+      participant_nodes ++
+        [Node.new("member_add_mode", %{}, Keyword.get(opts, :member_add_mode, "all_member_add"))] ++
+        if(Keyword.get(opts, :locked?, false), do: [Node.new("locked", %{}, nil)], else: []) ++
+        if(Keyword.get(opts, :announce?, false), do: [Node.new("announcement", %{}, nil)], else: []) ++
+        [
+          ephemeral,
+          Node.new("membership_approval_mode", %{}, [
+            Node.new("group_join", %{"state" => approval}, nil)
+          ])
+        ]
+
+    attrs =
+      %{}
+      |> then(&if name != "", do: Map.put(&1, "subject", name), else: &1)
+      |> then(&if k = opts[:create_key], do: Map.put(&1, "key", k), else: &1)
+
+    group_iq(opts, @group_server_jid, "set", [Node.new("create", attrs, children)])
   end
 
   @doc "Build `<iq><leave><group id=jid/></leave></iq>` to leave a group."
@@ -216,11 +191,11 @@ defmodule Whatsmeow.Group do
   @spec build_get_invite_link_iq(JID.t() | String.t(), keyword()) :: Node.t()
   def build_get_invite_link_iq(group_jid, opts \\ []) do
     {:ok, jid} = to_group_jid(group_jid)
-    reset? = Keyword.get(opts, :reset?, false)
+    # Go `GetGroupInviteLink` (`group.go:426`): a reset is a `set` of the same bare `<invite/>`.
+    # The `reset="true"` attribute on a `get` this sent before is not something the server reads.
+    type = if Keyword.get(opts, :reset?, false), do: "set", else: "get"
 
-    attrs = if reset?, do: %{"reset" => "true"}, else: %{}
-
-    group_iq(opts, jid, "get", [Node.new("invite", attrs, nil)])
+    group_iq(opts, jid, type, [Node.new("invite", %{}, nil)])
   end
 
   @doc """
@@ -229,6 +204,9 @@ defmodule Whatsmeow.Group do
   """
   @spec build_join_via_invite_iq(String.t(), keyword()) :: Node.t()
   def build_join_via_invite_iq(code, opts \\ []) when is_binary(code) do
+    # Go `JoinGroupWithLink` strips the link prefix (`stripURLPrefix`), so a pasted link works.
+    code = code |> String.replace_prefix(@invite_link_prefix, "") |> String.split("?") |> hd()
+
     group_iq(opts, @group_server_jid, "set", [
       Node.new("invite", %{"code" => code}, nil)
     ])
@@ -348,7 +326,7 @@ defmodule Whatsmeow.Group do
   def build_get_info_from_link_iq(code, opts \\ []) when is_binary(code) do
     code = String.replace_prefix(code, @invite_link_prefix, "")
 
-    group_iq(opts, JID.new("", @group_server_jid), "get", [
+    group_iq(opts, @group_server_jid, "get", [
       Node.new("invite", %{"code" => code}, nil)
     ])
   end
@@ -816,11 +794,4 @@ defmodule Whatsmeow.Group do
 
   defp maybe_put(map, _k, nil), do: map
   defp maybe_put(map, k, v), do: Map.put(map, k, v)
-
-  defp generate_create_key do
-    # Strip the standard "3EB0" prefix the way Go does; the server doesn't
-    # want it inside the create attr.
-    Whatsmeow.Send.generate_message_id()
-    |> String.replace_prefix("3EB0", "")
-  end
 end

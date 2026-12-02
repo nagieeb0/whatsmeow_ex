@@ -96,15 +96,6 @@ defmodule Whatsmeow.Types.JIDTest do
     end
   end
 
-  describe "iron law: no atom creation from network input" do
-    test "parsing a brand-new server string does not create a new atom" do
-      atoms_before = :erlang.system_info(:atom_count)
-      _ = JID.parse("user@some-random-server-#{System.unique_integer([:positive])}.example")
-      atoms_after = :erlang.system_info(:atom_count)
-      assert atoms_after == atoms_before
-    end
-  end
-
   describe "helpers" do
     test "to_non_ad/1 strips agent and device" do
       jid = %JID{user: "447400000000", agent: 1, device: 3, server: "s.whatsapp.net"}
@@ -159,5 +150,21 @@ defmodule Whatsmeow.Types.JIDTest do
         assert parsed == jid
       end
     end
+  end
+end
+
+defmodule Whatsmeow.Types.JIDAtomTest do
+  # The atom table is VM-global: counting it while async modules run let any of them create an
+  # atom mid-measure (the flake this test had). Sync modules run alone, after the async ones.
+  use ExUnit.Case, async: false
+
+  alias Whatsmeow.Types.JID
+
+  test "iron law: parsing a brand-new server string does not create a new atom" do
+    _ = JID.parse("user@warm-up-#{System.unique_integer([:positive])}.example")
+    atoms_before = :erlang.system_info(:atom_count)
+    _ = JID.parse("user@some-random-server-#{System.unique_integer([:positive])}.example")
+    atoms_after = :erlang.system_info(:atom_count)
+    assert atoms_after == atoms_before
   end
 end

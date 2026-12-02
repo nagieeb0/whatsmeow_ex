@@ -95,7 +95,7 @@ defmodule Whatsmeow.Status do
         "id" => Keyword.get_lazy(opts, :id, &Whatsmeow.IQ.generate_id/0),
         "xmlns" => "status",
         "type" => "get",
-        "to" => "s.whatsapp.net"
+        "to" => %Whatsmeow.Types.JID{user: "", server: "s.whatsapp.net"}
       },
       [Node.new("privacy", %{}, nil)]
     )

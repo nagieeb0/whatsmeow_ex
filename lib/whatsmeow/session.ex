@@ -328,7 +328,8 @@ defmodule Whatsmeow.Session do
 
   @doc """
   Send an IQ `node` and block until the matching `<iq type="result|error">`
-  comes back, or `timeout` ms elapse.
+  comes back, or `timeout` ms elapse. A `type="error"` reply is returned as
+  `{:error, {:iq_error, code, text}}`.
 
   The caller is parked in the session's pending map keyed by the
   outbound IQ's `id`. The dispatch tree (`on_iq_response/2`) wakes the
@@ -346,8 +347,11 @@ defmodule Whatsmeow.Session do
 
     case GenServer.call(via_or_pid(server), {:send_iq, iq, caller, ref}) do
       :ok ->
+        # An `<iq type="error">` is a failure, as in Go's `sendIQ` (`request.go:174`). Returning it as
+        # `{:ok, node}` let every caller read a refusal as success: prekeys marked uploaded after
+        # the server rejected them, group settings reported set, server errors as "missing node".
         receive do
-          {:whatsmeow_iq, ^ref, response} -> {:ok, response}
+          {:whatsmeow_iq, ^ref, response} -> IQ.check({:ok, response})
         after
           timeout -> {:error, :timeout}
         end

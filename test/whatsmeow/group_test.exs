@@ -15,16 +15,21 @@ defmodule Whatsmeow.GroupTest do
       assert iq.tag == "iq"
       assert iq.attrs["xmlns"] == "w:g2"
       assert iq.attrs["type"] == "set"
-      assert iq.attrs["to"] == "g.us"
+      assert iq.attrs["to"] == %Whatsmeow.Types.JID{user: "", server: "g.us"}
       assert iq.attrs["id"] == "FX"
 
       [create] = iq.content
       assert create.tag == "create"
-      assert create.attrs["subject"] == "test group"
-      assert is_binary(create.attrs["key"])
+      assert create.attrs == %{"subject" => "test group"}
 
-      tags = Enum.map(create.content, & &1.tag)
-      assert Enum.count(tags, &(&1 == "participant")) == 2
+      # Go's CreateGroup order, with the three children it always sends.
+      assert Enum.map(create.content, & &1.tag) ==
+               ~w(participant participant member_add_mode ephemeral membership_approval_mode)
+
+      [_, _, add_mode, eph, approval] = create.content
+      assert add_mode.content == "all_member_add"
+      assert eph.attrs == %{"expiration" => "0"}
+      assert [%{tag: "group_join", attrs: %{"state" => "off"}}] = approval.content
     end
 
     test "announce + locked + ephemeral_seconds" do
@@ -50,7 +55,7 @@ defmodule Whatsmeow.GroupTest do
       iq = Group.build_create_iq("g", [ad])
 
       [create] = iq.content
-      [participant] = create.content
+      [participant | _] = create.content
       assert participant.attrs["jid"].user == "99999"
       assert participant.attrs["jid"].device == 0
       assert participant.attrs["jid"].agent == 0
@@ -163,10 +168,16 @@ defmodule Whatsmeow.GroupTest do
       refute Map.has_key?(invite.attrs, "reset")
     end
 
-    test "reset?: true adds the reset attr" do
+    test "reset?: true is a set of the bare <invite/> (Go GetGroupInviteLink)" do
       iq = Group.build_get_invite_link_iq(group_jid(), reset?: true)
+      assert iq.attrs["type"] == "set"
       [invite] = iq.content
-      assert invite.attrs["reset"] == "true"
+      assert invite.attrs == %{}
+    end
+
+    test "join accepts a pasted link: prefix and query stripped (Go stripURLPrefix)" do
+      iq = Group.build_join_via_invite_iq("https://chat.whatsapp.com/AbC123?mode=ac_t")
+      assert [%{tag: "invite", attrs: %{"code" => "AbC123"}}] = iq.content
     end
   end
 

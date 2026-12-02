@@ -24,7 +24,8 @@ defmodule Whatsmeow.User do
   alias Whatsmeow.Types.JID
   alias Whatsmeow.User.DeviceCache
 
-  @server_jid "s.whatsapp.net"
+  # Typed, as Go's `types.ServerJID`: a plain string is tokenised as text, which some stanzas reject.
+  @server_jid %Whatsmeow.Types.JID{user: "", server: "s.whatsapp.net"}
   @default_timeout 30_000
 
   @typedoc "Either a running session pid or a device id registered in `Whatsmeow.Sessions.Registry`."

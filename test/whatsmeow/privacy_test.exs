@@ -11,7 +11,7 @@ defmodule Whatsmeow.PrivacyTest do
       iq = Privacy.build_get_settings_iq(id: "ID-1")
       assert iq.attrs["xmlns"] == "privacy"
       assert iq.attrs["type"] == "get"
-      assert iq.attrs["to"] == "s.whatsapp.net"
+      assert iq.attrs["to"] == %Whatsmeow.Types.JID{user: "", server: "s.whatsapp.net"}
       assert iq.attrs["id"] == "ID-1"
       assert [%Node{tag: "privacy"}] = iq.content
     end

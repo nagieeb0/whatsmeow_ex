@@ -18,7 +18,8 @@ defmodule Whatsmeow.Privacy do
   alias Whatsmeow.Session
   alias Whatsmeow.Types.JID
 
-  @server_jid "s.whatsapp.net"
+  # Typed, as Go's `types.ServerJID`: a plain string is tokenised as text, which some stanzas reject.
+  @server_jid %Whatsmeow.Types.JID{user: "", server: "s.whatsapp.net"}
   @default_timeout 30_000
 
   @typedoc "Names of the per-setting privacy toggles WhatsApp exposes."

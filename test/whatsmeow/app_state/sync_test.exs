@@ -10,7 +10,7 @@ defmodule Whatsmeow.AppState.SyncTest do
       iq = Sync.build_fetch_patches_iq("critical_block", 0, true)
 
       assert iq.tag == "iq"
-      assert iq.attrs["to"] == "s.whatsapp.net"
+      assert iq.attrs["to"] == %Whatsmeow.Types.JID{user: "", server: "s.whatsapp.net"}
       assert iq.attrs["type"] == "set"
       assert iq.attrs["xmlns"] == "w:sync:app:state"
 

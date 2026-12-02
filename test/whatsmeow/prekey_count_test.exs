@@ -30,7 +30,7 @@ defmodule Whatsmeow.PreKeyCountTest do
       assert iq.tag == "iq"
       assert iq.attrs["type"] == "get"
       assert iq.attrs["xmlns"] == "encrypt"
-      assert iq.attrs["to"] == "s.whatsapp.net"
+      assert iq.attrs["to"] == %Whatsmeow.Types.JID{user: "", server: "s.whatsapp.net"}
       assert iq.attrs["id"] == "abc"
       assert %Node{tag: "count"} = Node.get_child(iq, "count")
     end

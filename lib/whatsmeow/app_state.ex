@@ -312,7 +312,7 @@ defmodule Whatsmeow.AppState do
         "id" => Keyword.get_lazy(opts, :id, &Whatsmeow.IQ.generate_id/0),
         "xmlns" => @namespace,
         "type" => "set",
-        "to" => "s.whatsapp.net"
+        "to" => %Whatsmeow.Types.JID{user: "", server: "s.whatsapp.net"}
       },
       [Node.new("sync", %{}, [collection])]
     )

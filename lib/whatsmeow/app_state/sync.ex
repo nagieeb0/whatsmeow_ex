@@ -40,7 +40,8 @@ defmodule Whatsmeow.AppState.Sync do
   alias Whatsmeow.IQ
   alias Whatsmeow.Session
 
-  @server_jid "s.whatsapp.net"
+  # Typed, as Go's `types.ServerJID`: a plain string is tokenised as text, which some stanzas reject.
+  @server_jid %Whatsmeow.Types.JID{user: "", server: "s.whatsapp.net"}
   @default_timeout 30_000
 
   @critical_block "critical_block"
