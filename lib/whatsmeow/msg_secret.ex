@@ -19,6 +19,8 @@ defmodule Whatsmeow.MsgSecret do
   """
 
   alias Whatsmeow.Crypto.HKDF
+  alias Whatsmeow.MsgSecret.Store
+  alias Whatsmeow.Types.JID
 
   @use_cases %{
     poll_vote: "Poll Vote",
@@ -60,10 +62,22 @@ defmodule Whatsmeow.MsgSecret do
   def derive(use_case, modification_sender, orig_msg_id, orig_msg_sender, orig_msg_secret)
       when is_atom(use_case) and is_binary(modification_sender) and is_binary(orig_msg_id) and
              is_binary(orig_msg_sender) and is_binary(orig_msg_secret) do
+    # Go's `generateMsgSecretKey` (`msgsecret.go:111-112`) drops the device from both JIDs before
+    # deriving. Taking them as given meant a vote cast as `user:5@s.whatsapp.net` (which is what
+    # `send_poll_vote` passed) was sealed under a key no other client derives.
+    orig_msg_sender = non_ad(orig_msg_sender)
+    modification_sender = non_ad(modification_sender)
     label = Map.fetch!(@use_cases, use_case)
     info = orig_msg_id <> orig_msg_sender <> modification_sender <> label
     key = HKDF.derive(orig_msg_secret, nil, info, 32)
     {key, additional_data(use_case, orig_msg_id, modification_sender)}
+  end
+
+  defp non_ad(jid) do
+    case JID.parse(jid) do
+      {:ok, j} -> j |> JID.to_non_ad() |> JID.to_string()
+      _ -> jid
+    end
   end
 
   @doc """
@@ -238,6 +252,63 @@ defmodule Whatsmeow.MsgSecret do
   end
 
   def decrypt_poll_vote(_update, _voter, _poll_senders, _secret), do: {:error, :not_a_poll_vote}
+
+  # Go's `DecryptPollVote` + `decryptMsgSecret` (`msgsecret.go:130-195`): the poll's sender comes
+  # from the vote's key (`getOrigSenderFromKey`); its secret is looked up under that sender, then
+  # under our own JID (how we store polls we sent). `own_ids` are our PN and LID, which are tried
+  # as the poll sender too: a PN and a LID derive different keys.
+  @doc "Decrypt the vote in an inbound poll-update `%Types.Message{}`: `{:ok, selected_option_hashes}`."
+  @spec decrypt_vote(String.t(), [String.t()], Whatsmeow.Types.Message.t()) ::
+          {:ok, [binary()]} | {:error, term()}
+  def decrypt_vote(
+        our_jid,
+        own_ids,
+        %Whatsmeow.Types.Message{raw: %{pollUpdateMessage: %{} = update}} = msg
+      ) do
+    key = update.pollCreationMessageKey
+    voter = JID.to_string(JID.to_non_ad(msg.sender))
+    orig = orig_sender(msg, key, voter)
+    chat = JID.to_string(msg.chat)
+    ours? = Enum.any?([our_jid | own_ids], &same_user?(&1, orig))
+    lookups = Enum.uniq([orig | if(ours?, do: [our_jid | own_ids], else: [])])
+
+    case Enum.find_value(
+           lookups,
+           &found(Store.get(our_jid, chat, &1, key."ID"), &1)
+         ) do
+      {secret, stored} ->
+        decrypt_poll_vote(
+          update,
+          voter,
+          Enum.uniq([orig, stored | if(ours?, do: own_ids, else: [])]),
+          secret
+        )
+
+      nil ->
+        {:error, :no_message_secret}
+    end
+  end
+
+  def decrypt_vote(_our_jid, _own_ids, _msg), do: {:error, :not_a_poll_vote}
+
+  defp found({:ok, secret}, sender), do: {secret, sender}
+  defp found(_, _sender), do: nil
+
+  defp orig_sender(msg, key, voter) do
+    cond do
+      key.fromMe -> voter
+      msg.chat.server in ["s.whatsapp.net", "lid"] -> key.remoteJID
+      true -> key.participant
+    end
+  end
+
+  defp same_user?(a, b) do
+    with {:ok, ja} <- JID.parse(a || ""), {:ok, jb} <- JID.parse(b || "") do
+      ja.user == jb.user and ja.server == jb.server
+    else
+      _ -> false
+    end
+  end
 
   defp selected_options(plaintext) do
     {:ok, WAWebProtobufsE2E.PollVoteMessage.decode(plaintext).selectedOptions}

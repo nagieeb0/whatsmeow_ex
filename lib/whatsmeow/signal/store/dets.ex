@@ -227,7 +227,14 @@ defmodule Whatsmeow.Signal.Store.DETS do
   @spec close() :: :ok
   def close do
     Enum.each(
-      [@sessions, @sender_keys, @identities, @prekeys, :whatsmeow_dets_app_state],
+      [
+        @sessions,
+        @sender_keys,
+        @identities,
+        @prekeys,
+        :whatsmeow_dets_app_state,
+        :whatsmeow_dets_msg_secrets
+      ],
       fn table ->
         case :dets.info(table) do
           :undefined -> :ok

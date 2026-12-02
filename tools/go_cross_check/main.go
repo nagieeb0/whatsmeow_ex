@@ -177,6 +177,8 @@ func main() {
 			"patches": []string{hex.EncodeToString(b1), hex.EncodeToString(b2)}, "patches_decoded": dump(allMuts, st2),
 			"snapshot": hex.EncodeToString(bs), "snapshot_decoded": dump(smuts, sst),
 		})
+	case "vote":
+		vote(os.Args[2:])
 	case "decode":
 		name := appstate.WAPatchName(os.Args[2])
 		keyID, _ := hex.DecodeString(os.Args[3])
