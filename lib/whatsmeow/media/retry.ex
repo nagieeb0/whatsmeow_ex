@@ -107,6 +107,24 @@ defmodule Whatsmeow.Media.Retry do
     )
   end
 
+  # Go's `SendMediaRetryReceipt`. Opts as `build_retry_receipt/5` (`:from_me?`, `:sender_jid` in
+  # groups). The answer comes back as `%Events.MediaRetry{}`; decrypt it with `decrypt/2`.
+  @doc "Ask our phone to re-upload expired media of message `message_id` in `chat`."
+  @spec request(pid() | String.t(), JID.t(), String.t(), binary(), keyword()) ::
+          :ok | {:error, term()}
+  def request(session, %JID{} = chat, message_id, media_key, opts \\ []) do
+    with {:ok, %{jid: jid}} when is_binary(jid) <- Whatsmeow.Session.get_device(session),
+         {:ok, own} <- JID.parse(jid) do
+      Whatsmeow.Session.send_node(
+        session,
+        build_retry_receipt(own, chat, message_id, media_key, opts)
+      )
+    else
+      {:ok, _} -> {:error, :not_paired}
+      err -> err
+    end
+  end
+
   @doc """
   Parse an inbound `<notification>` carrying a media-retry payload into a
   `%Notification{}`.

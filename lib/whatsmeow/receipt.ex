@@ -222,17 +222,27 @@ defmodule Whatsmeow.Receipt do
 
       <receipt id="<msg_id>" to="<from>" participant="<optional>" />
   """
-  @spec build_delivery_receipt(Node.t()) :: Node.t()
-  def build_delivery_receipt(%Node{tag: "message"} = msg) do
+  # `from_me?: true` (a message our own phone or other device sent) makes it `type="sender"`, or
+  # `"peer_msg"` for a `type="peer_msg"` stanza, as Go's `sendMessageReceipt` (`receipt.go:284`).
+  @spec build_delivery_receipt(Node.t(), keyword()) :: Node.t()
+  def build_delivery_receipt(%Node{tag: "message"} = msg, opts \\ []) do
     base = %{
       "id" => Node.attr(msg, "id"),
       "to" => Node.attr(msg, "from")
     }
 
+    type =
+      cond do
+        not Keyword.get(opts, :from_me?, false) -> nil
+        Node.attr(msg, "type") == "peer_msg" -> "peer_msg"
+        true -> "sender"
+      end
+
     attrs =
       base
       |> maybe_put("participant", Node.attr(msg, "participant"))
       |> maybe_put("recipient", Node.attr(msg, "recipient"))
+      |> maybe_put("type", type)
 
     Node.new("receipt", drop_nils(attrs), nil)
   end
