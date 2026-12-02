@@ -459,7 +459,7 @@ The terminal renderer uses half-block Unicode (▀ ▄ █) so it scans on any b
 
 ### 6.4 Phone-number pair code (alternative)
 
-`Whatsmeow.PairCode` builds and validates phone-number pair codes (the "Link with phone number" flow). The IQ exchange against the server isn't wired yet — see [§18](#18-whats-still-missing).
+`Session.pair_phone/3` runs the "Link with phone number" flow end to end: it returns the 8-character code and finishes the handshake when the phone confirms.
 
 ### 6.5 Persona stamped at pair time
 
@@ -605,9 +605,9 @@ defmodule MyApp.WAGate do
 end
 ```
 
-### 8.4 Sending to groups (not yet wired)
+### 8.4 Sending to groups (text only)
 
-Outbound `<enc type="skmsg">` works at the cipher layer (`Whatsmeow.Signal.GroupDecrypt.encrypt_envelope/2` produces signed wire envelopes), but the surrounding orchestration — member discovery via `<usync>`, SKDM fanout to every member device, single `<message>` framing with both `<enc type="skmsg">` and per-member `<enc>` SKDMs — isn't in `Whatsmeow.Send` yet. See [§18](#18-whats-still-missing).
+`Whatsmeow.Send.Group.send_text(session, group_jid, text, participants: [...])` sends `<enc type="skmsg">` plus the SKDM fanout to every member device. Only text, and the caller supplies the member list (`Group.get_group_info/2`). Media, reactions, polls, edits and revokes to groups are not wired yet — see [§18](#18-whats-still-missing).
 
 ---
 
@@ -1108,28 +1108,56 @@ Not in CI:
 | Eventing | callback channels | `Phoenix.PubSub` topics |
 | Process isolation | shared goroutines; panic = process death | crash-restart per device for free |
 | QR rendering | `mdp/qrterminal` | pure-Elixir `:qqr` |
-| Live status | production-ready | pair + login + receive + send + group receive ✅; outbound group send + dialyzer clean + hex publish pending |
+| Live status | production-ready | pair (QR + phone code), login, receive, DM send of every message type, group receive and group text send ✅; the rest is in [§18](#18-whats-still-missing) |
 
-The Elixir version benefits from BEAM process isolation — a bug in session 47 cannot crash session 48. Where Go ships outbound group send today, Elixir does not yet (see [§18](#18-whats-still-missing)).
+The Elixir version benefits from BEAM process isolation — a bug in session 47 cannot crash session 48. What Go has and Elixir does not yet is listed, command by command, in [§18](#18-whats-still-missing).
 
 ---
 
 ## 18. What's still missing
 
-Relative to upstream Go:
+Audited 2026-12-02 against every `wacli` (Go whatsmeow) command. Status: ✅ callable end to end ·
+🟡 builder / codec only, or works with a limit · ❌ missing · ➖ local archive (the host app's job, not the library's).
 
-1. **Outbound group send** (`<enc type="skmsg">` emit + SKDM fanout to every member device + `<usync>` device discovery). The cipher layer is in (`GroupDecrypt.encrypt_envelope/2`); the `Whatsmeow.Send.send_text_to_group/3` orchestration is not.
-2. **Live group create / participant management / invite** — IQ builders exist; live exchange isn't tested.
-3. **History sync replay** — codec is in (`Whatsmeow.AppState.{Decode, Encode, Recovery}`); the trigger for a 5 000+ patch first-sync isn't.
-4. **Newsletter live ops** — subscribe IQ builder exists; no end-to-end test.
-5. **Call IQ end-to-end** — decoder only.
-6. **WhatsApp Business catalog / order** — not started.
-7. **Pair-code (phone-number, not QR) flow** — `Whatsmeow.PairCode` builder exists; live IQ exchange not wired.
-8. **Cross-device sync via app-state patches** — codec done, triggers not.
-9. **`signal-cli` cross-validator in CI** — planned, not implemented.
-10. **Smoke task auto-reconnect** — the tool exits when the server rotates the connection; the supervised GenServer does the right thing automatically.
-11. **`mix dialyzer` clean** — ~100 modules; hours of `@spec` polish.
-12. **Retry receipt on `:no_group_session`** — server-side retry-receipt protocol that triggers a peer-side SKDM redistribution.
+| wacli | library | status |
+|---|---|---|
+| `auth` (QR) | `Whatsmeow.start_session` + `QRChannel` | ✅ |
+| `auth` (phone code) | `Session.pair_phone/3` | ✅ |
+| `send text` (DM) | `Whatsmeow.send_text/4` | ✅ |
+| `send file` / `voice` / `sticker` (DM) | `Send.send_image/video/audio/document/voice/sticker` | ✅ |
+| `send location` / contact (DM) | `Content.location/contact` → `send_message/4` | ✅ (no one-call helper) |
+| `send react` · `messages edit` · `messages revoke` (DM) | `Whatsmeow.send_reaction/edit/revoke` | ✅ |
+| `messages forward` (DM) | `Content.forwarded` → `send_message/4` | ✅ |
+| `send poll` (DM) | `Send.build_poll_creation` → `send_message/4` | 🟡 no `send_poll` |
+| `poll vote` / `poll show` | `Whatsmeow.send_poll_vote` · `MsgSecret.decrypt_poll_vote` | ✅ |
+| `send select` (button / list reply) | type routing in `Send`; no builder | ❌ |
+| **anything to a group** | `Send.Group.send_text/4`, text only, `:participants` passed by hand | 🟡 no media / react / poll / edit / revoke in groups, no member lookup |
+| `send status` | — (`status@broadcast` send) | ❌ |
+| `presence typing` / `paused` / `subscribe` | `Presence.send_chat_state/3` · `Presence.subscribe/2` | ✅ |
+| `chats mark-read` (receipts) | auto read receipt on every inbound (`:send_read_receipts`); no `mark_read(chat, ids)` | 🟡 |
+| `chats archive/unarchive/pin/unpin/mute/unmute/mark-unread` | needs app-state write | ❌ |
+| `messages delete` (for me) · `starred` | needs app-state write | ❌ |
+| `contacts save` · `profile set-name` | needs app-state write | ❌ |
+| app-state **read** (other devices' archive / pin / mute / names) | `AppState.Sync.fetch_patches` + `Decode` + `LTHash`; sync keys from the phone (`APP_STATE_SYNC_KEY_SHARE`) are never stored, no per-collection version/hash state, no `server_sync` trigger | 🟡 codec only |
+| `contacts check` · `resolve` | `User.is_on_whatsapp/2` · `User.resolve_lid` / `LidMap` | ✅ |
+| `profile get-about` / `set-about` | — (`<iq xmlns="status">`) | ❌ |
+| `profile picture-info` / `set-picture` / `remove-picture` | — (`w:profile:picture`) | ❌ |
+| `profile business` | — (`w:biz`) | ❌ |
+| `groups create/info/rename/topic/leave/join/participants` | `Group.*` (add / remove / promote / demote) | ✅ (not yet exercised live) |
+| `groups invite` (link, reset) | `Group.get_invite_link(reset?: true)` | ✅ |
+| `groups refresh` (joined list) | `Group.build_get_joined_groups_iq`, no caller | 🟡 |
+| `groups announce-only` / `locked` | create-time flag only; no set IQ | ❌ |
+| `groups requests` (list / approve / reject) | — | ❌ |
+| `channels list/info/join/leave` | `Newsletter`: live-updates, reactions, mark-viewed; no MEX query | ❌ |
+| `history backfill` (on demand) | `Send.send_peer_message/3` exists; no `HISTORY_SYNC_ON_DEMAND` builder | 🟡 |
+| initial history sync | `HistorySync.download` + `store_side_effects`, wired in `Session` | ✅ |
+| `media download` | `Media.Download` | ✅ |
+| `media retry` (expired media) | `Media.Retry` builder + decrypt; no sender, no notification hook | 🟡 |
+| `calls list` (events) · reject | `Call.from_node` → event · `Call.reject_call` | ✅ |
+| `messages list/search/show/context/export/changes/purge` · `chats list/show/cleanup` · `contacts search/show/alias/tags/refresh` · `groups list/prune` · `polls list` · `history coverage/fill` · `media backfill` · `store` · `doctor` | — | ➖ |
+
+Not wacli features, still open: retry receipt on `:no_group_session` (peer SKDM redistribution), `mix dialyzer` clean,
+`signal-cli` cross-validator in CI, WhatsApp Business catalog / order.
 
 ---
 
