@@ -236,4 +236,195 @@ defmodule Whatsmeow.GroupTest do
       assert info.is_locked?
     end
   end
+
+  # --- admin settings (group.go / send.go) ------------------------------------
+
+  defp parsed_group, do: JID.parse!(group_jid())
+
+  defp w_g2_set(iq) do
+    assert %Node{tag: "iq", attrs: %{"id" => "X", "type" => "set", "xmlns" => "w:g2"}} = iq
+    assert iq.attrs["to"] == parsed_group()
+    iq.content
+  end
+
+  # group.go:414 SetGroupAnnounce
+  describe "build_set_announce_iq/3" do
+    test "announcement / not_announcement" do
+      assert [%Node{tag: "announcement", attrs: %{}, content: nil}] =
+               w_g2_set(Group.build_set_announce_iq(group_jid(), true, id: "X"))
+
+      assert [%Node{tag: "not_announcement", attrs: %{}, content: nil}] =
+               w_g2_set(Group.build_set_announce_iq(group_jid(), false, id: "X"))
+    end
+  end
+
+  # group.go:404 SetGroupLocked
+  describe "build_set_locked_iq/3" do
+    test "locked / unlocked" do
+      assert [%Node{tag: "locked", attrs: %{}, content: nil}] =
+               w_g2_set(Group.build_set_locked_iq(group_jid(), true, id: "X"))
+
+      assert [%Node{tag: "unlocked", attrs: %{}, content: nil}] =
+               w_g2_set(Group.build_set_locked_iq(group_jid(), false, id: "X"))
+    end
+  end
+
+  # group.go:1087 SetGroupJoinApprovalMode
+  describe "build_set_join_approval_mode_iq/3" do
+    test "membership_approval_mode > group_join state" do
+      for {on?, state} <- [{true, "on"}, {false, "off"}] do
+        assert [
+                 %Node{
+                   tag: "membership_approval_mode",
+                   attrs: %{},
+                   content: [%Node{tag: "group_join", attrs: %{"state" => ^state}, content: nil}]
+                 }
+               ] = w_g2_set(Group.build_set_join_approval_mode_iq(group_jid(), on?, id: "X"))
+      end
+    end
+  end
+
+  # group.go:1108 SetGroupMemberAddMode
+  describe "build_set_member_add_mode_iq/3" do
+    test "member_add_mode carries the mode as its content" do
+      assert [%Node{tag: "member_add_mode", attrs: %{}, content: "admin_add"}] =
+               w_g2_set(Group.build_set_member_add_mode_iq(group_jid(), :admin_add, id: "X"))
+
+      assert [%Node{tag: "member_add_mode", content: "all_member_add"}] =
+               w_g2_set(Group.build_set_member_add_mode_iq(group_jid(), :all_member_add, id: "X"))
+    end
+  end
+
+  # send.go:679-692 SetDisappearingTimer, group branch
+  describe "build_set_disappearing_timer_iq/3" do
+    test "a timer is <ephemeral expiration=seconds/>" do
+      assert [%Node{tag: "ephemeral", attrs: %{"expiration" => "604800"}, content: nil}] =
+               w_g2_set(Group.build_set_disappearing_timer_iq(group_jid(), 604_800, id: "X"))
+    end
+
+    test "zero is <not_ephemeral/>" do
+      assert [%Node{tag: "not_ephemeral", attrs: %{}, content: nil}] =
+               w_g2_set(Group.build_set_disappearing_timer_iq(group_jid(), 0, id: "X"))
+    end
+  end
+
+  # group.go:258 GetGroupRequestParticipants
+  describe "join requests" do
+    test "build_get_request_participants_iq/2" do
+      iq = Group.build_get_request_participants_iq(group_jid(), id: "X")
+      assert %{"type" => "get", "xmlns" => "w:g2", "id" => "X"} = iq.attrs
+      assert iq.attrs["to"] == parsed_group()
+      assert [%Node{tag: "membership_approval_requests", attrs: %{}, content: nil}] = iq.content
+    end
+
+    test "parse_request_participants/1 reads jid + request_time" do
+      resp =
+        Node.new("iq", %{"type" => "result"}, [
+          Node.new("membership_approval_requests", %{}, [
+            Node.new("membership_approval_request", %{
+              "jid" => JID.parse!("111@s.whatsapp.net"),
+              "request_time" => "1700000000"
+            })
+          ])
+        ])
+
+      assert {:ok, [%{jid: %JID{user: "111"}, requested_at: 1_700_000_000}]} =
+               Group.parse_request_participants(resp)
+
+      assert {:error, :missing_membership_approval_requests} =
+               Group.parse_request_participants(Node.new("iq", %{}, []))
+    end
+
+    # group.go:288 UpdateGroupRequestParticipants
+    test "build_update_request_participants_iq/4" do
+      iq =
+        Group.build_update_request_participants_iq(
+          group_jid(),
+          ["111@s.whatsapp.net", "222@lid"],
+          :approve,
+          id: "X"
+        )
+
+      assert [
+               %Node{
+                 tag: "membership_requests_action",
+                 attrs: %{},
+                 content: [%Node{tag: "approve", attrs: %{}, content: [p1, p2]}]
+               }
+             ] = w_g2_set(iq)
+
+      assert %Node{tag: "participant", attrs: %{"jid" => %JID{user: "111"}}, content: nil} = p1
+      assert %Node{tag: "participant", attrs: %{"jid" => %JID{user: "222", server: "lid"}}} = p2
+
+      assert [%Node{content: [%Node{tag: "reject"}]}] =
+               w_g2_set(
+                 Group.build_update_request_participants_iq(group_jid(), [], :reject, id: "X")
+               )
+    end
+
+    test "parse_request_action/2 keeps the per-participant error code" do
+      resp =
+        Node.new("iq", %{"type" => "result"}, [
+          Node.new("membership_requests_action", %{}, [
+            Node.new("reject", %{}, [
+              Node.new("participant", %{"jid" => JID.parse!("111@s.whatsapp.net")}),
+              Node.new("participant", %{"jid" => JID.parse!("222@s.whatsapp.net"), "error" => "404"})
+            ])
+          ])
+        ])
+
+      assert {:ok, [%{jid: %JID{user: "111"}, error: nil}, %{jid: %JID{user: "222"}, error: 404}]} =
+               Group.parse_request_action(resp, :reject)
+
+      assert {:error, :missing_membership_requests_action} =
+               Group.parse_request_action(resp, :approve)
+    end
+  end
+
+  # group.go:490 GetGroupInfoFromLink
+  describe "build_get_info_from_link_iq/2" do
+    test "asks g.us for the invite code, URL prefix stripped" do
+      iq = Group.build_get_info_from_link_iq("https://chat.whatsapp.com/AbC123", id: "X")
+      assert %{"type" => "get", "xmlns" => "w:g2", "id" => "X"} = iq.attrs
+      assert iq.attrs["to"] == %JID{user: "", server: "g.us"}
+      assert [%Node{tag: "invite", attrs: %{"code" => "AbC123"}, content: nil}] = iq.content
+
+      assert [%Node{attrs: %{"code" => "AbC123"}}] =
+               Group.build_get_info_from_link_iq("AbC123").content
+    end
+  end
+
+  # group.go:451 GetGroupInfoFromInvite
+  describe "build_get_info_from_invite_iq/5" do
+    test "query > add_request code expiration admin" do
+      iq =
+        Group.build_get_info_from_invite_iq(
+          group_jid(),
+          "111@s.whatsapp.net",
+          "CODE",
+          1_700_000_000,
+          id: "X"
+        )
+
+      assert %{"type" => "get", "xmlns" => "w:g2"} = iq.attrs
+      assert iq.attrs["to"] == parsed_group()
+
+      assert [
+               %Node{
+                 tag: "query",
+                 content: [
+                   %Node{
+                     tag: "add_request",
+                     attrs: %{
+                       "code" => "CODE",
+                       "expiration" => "1700000000",
+                       "admin" => %JID{user: "111", server: "s.whatsapp.net"}
+                     },
+                     content: nil
+                   }
+                 ]
+               }
+             ] = iq.content
+    end
+  end
 end
