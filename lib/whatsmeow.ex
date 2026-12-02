@@ -450,7 +450,7 @@ defmodule Whatsmeow do
   defdelegate get_user_devices(session, jids, opts \\ []), to: Whatsmeow.User
 
   # The topic `Whatsmeow.Notifications.broadcast/2` publishes on. It was "whatsmeow:device:<id>",
-  # which nothing broadcast to, so `subscribe/1` (the README's Quick Start) received no event at all.
+  # which nothing broadcast to: `subscribe/1` (the README Quick Start) received no event at all.
   @doc false
   def topic_for(device_id), do: "device:" <> device_id
 end
