@@ -241,9 +241,8 @@ defmodule Whatsmeow.User do
 
     with {:ok, user_list} <- build_user_list(jids),
          iq = build_usync_iq(user_list, mode, context, query),
-         {:ok, resp} <- Session.send_iq(session, iq, timeout),
-         {:ok, list_node} <- extract_usync_list(resp) do
-      {:ok, list_node}
+         {:ok, resp} <- Session.send_iq(session, iq, timeout) do
+      extract_usync_list(resp)
     end
   end
 
@@ -576,10 +575,9 @@ defmodule Whatsmeow.User do
   defp picture_id(%Node{}), do: nil
 
   defp device_server(%JID{server: server}, true) do
-    cond do
-      server == JID.hidden_user_server() -> JID.hosted_lid_server()
-      true -> JID.hosted_server()
-    end
+    if server == JID.hidden_user_server(),
+      do: JID.hosted_lid_server(),
+      else: JID.hosted_server()
   end
 
   defp device_server(%JID{server: server}, false), do: server

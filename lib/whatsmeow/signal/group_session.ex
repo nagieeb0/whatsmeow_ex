@@ -57,29 +57,26 @@ defmodule Whatsmeow.Signal.GroupSession do
   """
   @spec from_distribution(SenderKeyDistributionMessage.t()) ::
           {:ok, t()} | {:error, :bad_signing_key | :bad_chain_key}
-  def from_distribution(%SenderKeyDistributionMessage{} = sdkm) do
-    cond do
-      not is_binary(sdkm.chainKey) or byte_size(sdkm.chainKey) != 32 ->
-        {:error, :bad_chain_key}
+  def from_distribution(%SenderKeyDistributionMessage{chainKey: chain_key} = sdkm)
+      when is_binary(chain_key) and byte_size(chain_key) == 32 do
+    case Wire.strip_djb_type(sdkm.signingKey || <<>>) do
+      nil ->
+        {:error, :bad_signing_key}
 
-      true ->
-        case Wire.strip_djb_type(sdkm.signingKey || <<>>) do
-          nil ->
-            {:error, :bad_signing_key}
-
-          <<signing_pub::binary-size(32)>> ->
-            {:ok,
-             %__MODULE__{
-               id: sdkm.id || 0,
-               chain_key: sdkm.chainKey,
-               iteration: sdkm.iteration || 0,
-               signing_pub: signing_pub,
-               signing_priv: nil,
-               skipped_keys: %{}
-             }}
-        end
+      <<signing_pub::binary-size(32)>> ->
+        {:ok,
+         %__MODULE__{
+           id: sdkm.id || 0,
+           chain_key: chain_key,
+           iteration: sdkm.iteration || 0,
+           signing_pub: signing_pub,
+           signing_priv: nil,
+           skipped_keys: %{}
+         }}
     end
   end
+
+  def from_distribution(%SenderKeyDistributionMessage{}), do: {:error, :bad_chain_key}
 
   @doc """
   Build a fresh outbound `%GroupSession{}` for sending. Generates an XEdDSA

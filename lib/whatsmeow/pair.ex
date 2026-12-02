@@ -419,7 +419,8 @@ defmodule Whatsmeow.Pair do
   end
 
   defp maybe_broadcast_pair_success(%Device{} = device, business_name, platform) do
-    if Code.ensure_loaded?(Whatsmeow.Config) and function_exported?(Whatsmeow.Config, :pubsub, 0) and
+    if Code.ensure_loaded?(Whatsmeow.Config) and
+         function_exported?(Whatsmeow.Config, :pubsub, 0) and
          function_exported?(Whatsmeow, :topic_for, 1) do
       with pubsub when not is_nil(pubsub) <- safe_apply(Whatsmeow.Config, :pubsub, []),
            topic when is_binary(topic) <- safe_apply(Whatsmeow, :topic_for, [device.jid]),

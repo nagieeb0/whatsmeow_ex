@@ -203,8 +203,12 @@ defmodule Whatsmeow do
 
   Delegates to `Whatsmeow.Send.send_text/4`; `opts` is passed straight through.
   """
-  @spec send_text(session | String.t(), Whatsmeow.Types.JID.t() | String.t(), String.t(), keyword()) ::
-          {:ok, String.t()} | {:error, term()}
+  @spec send_text(
+          session | String.t(),
+          Whatsmeow.Types.JID.t() | String.t(),
+          String.t(),
+          keyword()
+        ) :: {:ok, String.t()} | {:error, term()}
   defdelegate send_text(session, jid, text, opts \\ []), to: Whatsmeow.Send
 
   @doc """

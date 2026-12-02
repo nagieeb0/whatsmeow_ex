@@ -247,9 +247,10 @@ defmodule Whatsmeow.Receipt do
     Node.new("receipt", drop_nils(attrs), nil)
   end
 
-  # Go's sendAck echoes `type` for everything but a <message>. Without it the server does not match the ack
-  # to a read receipt or a typed notification: it resends them on every connect, ends the stream with
-  # `<stream:error><ack/>` about every 50 minutes, and in the end removes the device (401 device_removed).
+  # Go's sendAck echoes `type` for everything but a <message>. Without it the server
+  # does not match the ack to a read receipt or a typed notification: it resends them on
+  # every connect, ends the stream with `<stream:error><ack/>` about every 50 minutes, and
+  # in the end removes the device (401 device_removed).
   defp maybe_ack_type(%Node{tag: "message"}), do: nil
   defp maybe_ack_type(node), do: Node.attr(node, "type")
 

@@ -281,9 +281,8 @@ defmodule Whatsmeow.Transport.WebSocket.Mint do
       message ->
         case Mint.WebSocket.stream(conn, message) do
           {:ok, conn, responses} ->
-            with {:ok, status, headers} <- collect_status(responses, ref),
-                 {:ok, conn, ws} <- Mint.WebSocket.new(conn, ref, status, headers) do
-              {:ok, conn, ws}
+            with {:ok, status, headers} <- collect_status(responses, ref) do
+              Mint.WebSocket.new(conn, ref, status, headers)
             end
 
           :unknown ->

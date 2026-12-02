@@ -130,9 +130,7 @@ defmodule Whatsmeow.Binary.Node do
     more = length(children) - length(shown)
 
     inner =
-      shown
-      |> Enum.map(&(&1.tag <> attrs_of(&1)))
-      |> Enum.join(",")
+      Enum.map_join(shown, ",", &(&1.tag <> attrs_of(&1)))
 
     suffix = if more > 0, do: ",+#{more}", else: ""
 

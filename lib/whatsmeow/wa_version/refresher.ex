@@ -123,8 +123,9 @@ defmodule Whatsmeow.WAVersion.Refresher do
     env = Application.get_env(:whatsmeow_ex, __MODULE__, [])
 
     %{
-      # On unless a host turns it off (tests do): off, every boot starts on the built-in version,
-      # which WhatsApp closes on silently until one 405 triggers a refresh, minutes of backoff later.
+      # On unless a host turns it off (tests do): off, every boot starts on the built-in
+      # version, which WhatsApp closes on silently until one 405 triggers a refresh, minutes
+      # of backoff later.
       enabled?: Keyword.get(opts, :enabled?, Keyword.get(env, :enabled?, @enabled_by_default)),
       interval_ms:
         Keyword.get(opts, :interval_ms, Keyword.get(env, :interval_ms, @default_interval)),

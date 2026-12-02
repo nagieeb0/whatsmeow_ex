@@ -85,10 +85,9 @@ defmodule Whatsmeow.Crypto.XEdDSA do
 
     denom = u + 1
 
-    cond do
-      rem(denom, @p) == 0 -> :error
-      true -> {:ok, encode_y_le((u - 1) * inv_mod_p(denom, @p))}
-    end
+    if rem(denom, @p) == 0,
+      do: :error,
+      else: {:ok, encode_y_le((u - 1) * inv_mod_p(denom, @p))}
   end
 
   defp encode_y_le(y_int) do

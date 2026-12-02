@@ -136,7 +136,7 @@ defmodule Whatsmeow.ClientPayload.Persona do
   def windows do
     %__MODULE__{
       os: "Windows",
-      os_version: {10, 0, 19045},
+      os_version: {10, 0, 19_045},
       manufacturer: "",
       device: "Desktop"
     }

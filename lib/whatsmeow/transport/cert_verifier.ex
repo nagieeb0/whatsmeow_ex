@@ -69,9 +69,8 @@ defmodule Whatsmeow.Transport.CertVerifier do
          :ok <- check_validity(inter_details, now_unix),
          {:ok, leaf_details} <- decode_details(leaf_details_raw),
          :ok <- check_issuer(leaf_details, inter_details.serial, :leaf_issuer_mismatch),
-         :ok <- check_leaf_key(leaf_details, server_static),
-         :ok <- check_validity(leaf_details, now_unix) do
-      :ok
+         :ok <- check_leaf_key(leaf_details, server_static) do
+      check_validity(leaf_details, now_unix)
     end
   end
 

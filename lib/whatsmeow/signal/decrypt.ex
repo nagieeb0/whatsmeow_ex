@@ -158,11 +158,12 @@ defmodule Whatsmeow.Signal.Decrypt do
   # works for legacy peers, fails (`:mac_mismatch`) for modern peers
   # that always pick an OPK.
   defp lookup_opk_priv(envelope, our_jid) when is_binary(our_jid) do
-    with {:ok, %Wire.PreKeySignalMessage{preKeyId: id}} when is_integer(id) <-
-           Wire.decode_prekey_signal_message(envelope) do
-      Adapter.load_prekey(our_jid, id)
-    else
-      _ -> nil
+    case Wire.decode_prekey_signal_message(envelope) do
+      {:ok, %Wire.PreKeySignalMessage{preKeyId: id}} when is_integer(id) ->
+        Adapter.load_prekey(our_jid, id)
+
+      _ ->
+        nil
     end
   rescue
     _ -> nil

@@ -136,30 +136,33 @@ defmodule Whatsmeow.Media.Retry do
     msg_id = Node.attr(node, "id")
     timestamp = coerce_int(Node.attr(node, "t"))
 
-    with %Node{} = rmr <- Node.get_child(node, "rmr") do
-      base = %Notification{
-        message_id: msg_id,
-        chat_id: parse_jid(Node.attr(rmr, "jid")),
-        from_me?: truthy?(Node.attr(rmr, "from_me")),
-        sender_id: parse_jid_optional(Node.attr(rmr, "participant")),
-        timestamp: timestamp
-      }
+    case Node.get_child(node, "rmr") do
+      %Node{} = rmr ->
+        base = %Notification{
+          message_id: msg_id,
+          chat_id: parse_jid(Node.attr(rmr, "jid")),
+          from_me?: truthy?(Node.attr(rmr, "from_me")),
+          sender_id: parse_jid_optional(Node.attr(rmr, "participant")),
+          timestamp: timestamp
+        }
 
-      cond do
-        err = Node.get_child(node, "error") ->
-          {:ok, %Notification{base | error: {coerce_int(Node.attr(err, "code")) || 0, nil}}}
+        notification_body(base, node, Node.get_child(node, "error"))
 
-        true ->
-          with %Node{} = enc <- Node.get_child(node, "encrypt"),
-               %Node{content: ct} when is_binary(ct) <- Node.get_child(enc, "enc_p"),
-               %Node{content: iv} when is_binary(iv) <- Node.get_child(enc, "enc_iv") do
-            {:ok, %Notification{base | ciphertext: ct, iv: iv}}
-          else
-            _ -> {:error, :missing_encrypt_children}
-          end
-      end
+      _ ->
+        {:error, :missing_rmr}
+    end
+  end
+
+  defp notification_body(%Notification{} = base, _node, %Node{} = err),
+    do: {:ok, %Notification{base | error: {coerce_int(Node.attr(err, "code")) || 0, nil}}}
+
+  defp notification_body(%Notification{} = base, node, _no_error) do
+    with %Node{} = enc <- Node.get_child(node, "encrypt"),
+         %Node{content: ct} when is_binary(ct) <- Node.get_child(enc, "enc_p"),
+         %Node{content: iv} when is_binary(iv) <- Node.get_child(enc, "enc_iv") do
+      {:ok, %Notification{base | ciphertext: ct, iv: iv}}
     else
-      _ -> {:error, :missing_rmr}
+      _ -> {:error, :missing_encrypt_children}
     end
   end
 

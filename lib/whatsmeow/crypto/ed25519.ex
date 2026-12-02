@@ -36,10 +36,13 @@ defmodule Whatsmeow.Crypto.Ed25519 do
   @l (1 <<< 252) + 27_742_317_777_372_353_535_851_937_790_883_648_493
 
   # d = -121665 * 121666⁻¹ mod p — well-known Ed25519 curve constant.
+  # An integer literal cannot wrap, so the line-length check is off for it.
+  # credo:disable-for-next-line Credo.Check.Readability.MaxLineLength
   @d 37_095_705_934_669_439_343_138_083_508_754_565_189_542_113_879_843_219_016_388_785_533_085_940_283_555
   @two_d rem(2 * @d, @p)
 
-  # Base point B (canonical Ed25519 generator).
+  # Base point B (canonical Ed25519 generator). Literals cannot wrap: line-length check off.
+  # credo:disable-for-lines:2 Credo.Check.Readability.MaxLineLength
   @b_x 15_112_221_349_535_400_772_501_151_409_588_531_511_454_012_693_041_857_206_046_113_283_949_847_762_202
   @b_y 46_316_835_694_926_478_169_428_394_003_475_163_141_307_993_866_256_225_615_783_033_603_165_251_855_960
 
