@@ -61,4 +61,39 @@ defmodule Whatsmeow.Signal.GroupFirstMessageTest do
     assert {:ok, %{plaintext: ^plain, enc_type: "skmsg"}} =
              Decrypt.decrypt_message_node(node, device, info)
   end
+
+  test "a status (status@broadcast) skmsg decrypts with the broadcast chat as its key" do
+    device = %Device{jid: "201068010145:73@s.whatsapp.net"}
+    chat = JID.parse!("status@broadcast")
+    sender = JID.parse!("132680784040127:23@lid")
+
+    sender_gs = GroupSession.new(4)
+    {:ok, receiver_gs} = GroupSession.from_distribution(GroupSession.to_distribution(sender_gs))
+
+    :ok =
+      Adapter.save_sender_key(device.jid, "status@broadcast", JID.to_string(sender), receiver_gs)
+
+    plain =
+      IO.iodata_to_binary(
+        WAWebProtobufsE2E.Message.encode(%WAWebProtobufsE2E.Message{conversation: "a status"})
+      )
+
+    {skmsg, _} = GroupDecrypt.encrypt_envelope(sender_gs, plain)
+
+    node =
+      Node.new("message", %{"id" => "S1", "from" => chat, "participant" => sender}, [
+        Node.new("enc", %{"v" => "2", "type" => "skmsg"}, skmsg)
+      ])
+
+    info = %MessageInfo{
+      id: "S1",
+      from: chat,
+      participant: sender,
+      timestamp: DateTime.utc_now(),
+      is_group?: false,
+      is_from_me?: false
+    }
+
+    assert {:ok, %{plaintext: ^plain}} = Decrypt.decrypt_message_node(node, device, info)
+  end
 end
