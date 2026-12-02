@@ -1133,7 +1133,7 @@ Audited 2026-12-02 against every `wacli` (Go whatsmeow) command. Status: ✅ cal
 | `poll show` (tally votes) | `MsgSecret.decrypt_poll_vote` exists, not wired to an inbound event; `MsgSecret.Store` is Postgres-only, so DETS hosts keep no secrets | 🟡 |
 | `send select` (button / list reply) | type routing in `Send`; no builder | ❌ |
 | anything to a group (text, file, react, poll, edit, revoke) | `send_message/4` and every `send_*` route `@g.us` to `Send.Group.send_message/4`: members looked up per send, LID groups get `addressing_mode="lid"` | ✅ (not yet exercised live; no member cache) |
-| `send status` | — (`status@broadcast` send) | ❌ |
+| `send status` (text / image / video) | `Status.send/3` + `Status.text/2`; media via `Send.send_image(s, "status@broadcast", …, participants:)`. Recipients: `recipients:` or the status-privacy whitelist (`Status.get_privacy/1`); our own JID added | ✅ (not yet exercised live) |
 | `presence typing` / `paused` / `subscribe` | `Presence.send_chat_state/3` · `Presence.subscribe/2` | ✅ |
 | `chats mark-read` (receipts) | `Whatsmeow.mark_read/4` (ids, `sender:` in groups); auto read receipt on inbound unless `:send_read_receipts` is false. The chat-level unread flag is app state | ✅ receipts |
 | `chats archive/unarchive/pin/unpin/mute/unmute/mark-read/mark-unread` | `AppState.send_patch(s, AppState.Actions.archive/pin/mute/mark_chat_read(...))` | ✅ (encoder cross-checked against Go; not yet exercised live) |
@@ -1150,10 +1150,11 @@ Audited 2026-12-02 against every `wacli` (Go whatsmeow) command. Status: ✅ cal
 | `groups announce-only` / `locked` | `Group.set_group_announce/4` · `Group.set_group_locked/4` | ✅ (not yet exercised live) |
 | `groups requests` (list / approve / reject) | `Group.get_group_request_participants/3` · `Group.update_group_request_participants/5` (`:approve` / `:reject`) | ✅ (not yet exercised live) |
 | `channels list/info/join/leave` | `Newsletter`: live-updates, reactions, mark-viewed; no MEX query | ❌ |
-| `history backfill` (on demand) | `Send.send_peer_message/3` exists; no `HISTORY_SYNC_ON_DEMAND` builder | 🟡 |
+| `history backfill` (on demand) | `HistorySync.request_older/3` (Go `BuildHistorySyncRequest`); the phone answers with an ON_DEMAND `%Events.HistorySync{}` | ✅ (not yet exercised live) |
+| undecryptable message recovery | placeholder resend asked of the phone (group sender fixed) and its answer now delivered as `%Events.Message{}` | ✅ (not yet exercised live) |
 | initial history sync | `HistorySync.download` + `store_side_effects`, wired in `Session` | ✅ |
 | `media download` | `Media.Download` | ✅ |
-| `media retry` (expired media) | `Media.Retry` builder + decrypt; no sender, no notification hook | 🟡 |
+| `media retry` (expired media) | `Media.Retry.request/5` → `%Events.MediaRetry{}` → `Media.Retry.decrypt/2` | ✅ (not yet exercised live) |
 | `calls list` (events) · reject | `Call.from_node` → event · `Call.reject_call` | ✅ |
 | `messages list/search/show/context/export/changes/purge` · `chats list/show/cleanup` · `contacts search/show/alias/tags/refresh` · `groups list/prune` · `polls list` · `history coverage/fill` · `media backfill` · `store` · `doctor` | — | ➖ |
 

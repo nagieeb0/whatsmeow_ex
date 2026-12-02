@@ -331,6 +331,9 @@ defmodule Whatsmeow.Send.Group do
     end
   end
 
+  # Status has no member list to ask for: `Whatsmeow.Status.send/3` supplies the recipients.
+  defp members(_server, %JID{server: "broadcast"}, _opts), do: {:error, :no_participants}
+
   defp members(server, group_jid, opts) do
     case GroupIQ.get_group_info(server, group_jid, opts) do
       {:ok, %GroupIQ.Info{participants: [_ | _] = ps, addressing_mode: mode}} ->
@@ -417,13 +420,14 @@ defmodule Whatsmeow.Send.Group do
 
   # --- Helpers ---------------------------------------------------------------
 
+  # `status@broadcast` rides the same pipeline (Go `send.go:420`); its members are the recipients.
   defp to_group_jid(%JID{server: "g.us"} = jid), do: {:ok, jid}
+  defp to_group_jid(%JID{user: "status", server: "broadcast"} = jid), do: {:ok, jid}
   defp to_group_jid(%JID{}), do: {:error, :invalid_group_jid}
 
   defp to_group_jid(bin) when is_binary(bin) do
     case JID.parse(bin) do
-      {:ok, %JID{server: "g.us"} = jid} -> {:ok, jid}
-      {:ok, %JID{}} -> {:error, :invalid_group_jid}
+      {:ok, %JID{} = jid} -> to_group_jid(jid)
       _ -> {:error, :invalid_group_jid}
     end
   end

@@ -137,8 +137,9 @@ defmodule Whatsmeow.Send do
     end
   end
 
-  defp route(server, %JID{server: "g.us"} = group, message, opts),
-    do: Group.send_message(server, group, message, opts)
+  defp route(server, %JID{server: server_name} = group, message, opts)
+       when server_name in ["g.us", "broadcast"],
+       do: Group.send_message(server, group, message, opts)
 
   defp route(server, %JID{} = peer_jid, message, opts) do
     with {:ok, %Device{} = device} <- Session.get_device(server),
