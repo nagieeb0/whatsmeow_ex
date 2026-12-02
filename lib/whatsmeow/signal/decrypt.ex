@@ -75,40 +75,29 @@ defmodule Whatsmeow.Signal.Decrypt do
   @spec decrypt_message_node(Node.t(), Device.t(), MessageInfo.t()) ::
           {:ok, result()} | {:error, error()}
   def decrypt_message_node(%Node{tag: "message"} = msg, %Device{} = device, %MessageInfo{} = info) do
-    enc_children = Node.get_children(msg, "enc")
-    pkmsg = Enum.find(enc_children, &(Node.attr(&1, "type") == "pkmsg"))
-    msg_enc = Enum.find(enc_children, &(Node.attr(&1, "type") == "msg"))
-    skmsg = Enum.find(enc_children, &(Node.attr(&1, "type") == "skmsg"))
-
-    # Go decrypts every `<enc>` in order (`message.go` decryptMessages). A sender's first group
-    # message carries its sender key (1:1 `pkmsg`/`msg`) AND the text (`skmsg`); taking only the
-    # first envelope seeded the key and dropped the text, so that message arrived with no body.
-    pairwise = pkmsg || msg_enc
-
-    cond do
-      pairwise && is_binary(pairwise.content) && skmsg && is_binary(skmsg.content) ->
-        seeded = decrypt_pairwise(pairwise, device, info)
-
-        case decrypt_skmsg(skmsg.content, device, info) do
-          {:ok, _} = ok -> ok
-          {:error, _} = err -> if match?({:error, _}, seeded), do: seeded, else: err
-        end
-
-      pkmsg && is_binary(pkmsg.content) ->
-        decrypt_pkmsg(pkmsg.content, device, info)
-        |> maybe_seed_sender_key(device, info)
-
-      msg_enc && is_binary(msg_enc.content) ->
-        decrypt_msg(msg_enc.content, device, info)
-        |> maybe_seed_sender_key(device, info)
-
-      skmsg && is_binary(skmsg.content) ->
-        decrypt_skmsg(skmsg.content, device, info)
-
-      true ->
-        {:error, :no_enc}
-    end
+    encs = Enum.filter(Node.get_children(msg, "enc"), &is_binary(&1.content))
+    pairwise = enc_of(encs, "pkmsg") || enc_of(encs, "msg")
+    decrypt_encs(pairwise, enc_of(encs, "skmsg"), device, info)
   end
+
+  defp enc_of(encs, type), do: Enum.find(encs, &(Node.attr(&1, "type") == type))
+
+  # Go decrypts every `<enc>` in order (`message.go` decryptMessages). A sender's first group
+  # message carries its sender key (1:1 `pkmsg`/`msg`) AND the text (`skmsg`); taking only the
+  # first envelope seeded the key and dropped the text, so that message arrived with no body.
+  defp decrypt_encs(nil, nil, _device, _info), do: {:error, :no_enc}
+  defp decrypt_encs(pairwise, nil, device, info), do: decrypt_pairwise(pairwise, device, info)
+  defp decrypt_encs(nil, skmsg, device, info), do: decrypt_skmsg(skmsg.content, device, info)
+
+  defp decrypt_encs(pairwise, skmsg, device, info) do
+    seeded = decrypt_pairwise(pairwise, device, info)
+    skmsg.content |> decrypt_skmsg(device, info) |> first_error(seeded)
+  end
+
+  # The text is what the caller wants; if it fails, the 1:1 failure is the one that explains it.
+  defp first_error({:ok, _} = ok, _seeded), do: ok
+  defp first_error(_err, {:error, _} = seeded), do: seeded
+  defp first_error(err, _seeded), do: err
 
   defp decrypt_pairwise(%Node{attrs: %{"type" => "pkmsg"}, content: c}, device, info),
     do: c |> decrypt_pkmsg(device, info) |> maybe_seed_sender_key(device, info)
