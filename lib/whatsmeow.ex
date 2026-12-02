@@ -331,6 +331,47 @@ defmodule Whatsmeow do
     end
   end
 
+  @doc """
+  Send a poll to `chat` (1:1 or group). `selectable` is how many options a voter
+  may pick (`0` = any). Our message secret is kept so the votes can be decrypted.
+  """
+  @spec send_poll(
+          session | String.t(),
+          term(),
+          String.t(),
+          [String.t()],
+          non_neg_integer(),
+          keyword()
+        ) ::
+          {:ok, String.t()} | {:error, term()}
+  def send_poll(session, chat, name, options, selectable \\ 1, opts \\ []),
+    do:
+      send_message(
+        session,
+        chat,
+        Whatsmeow.Send.build_poll_creation(name, options, selectable),
+        opts
+      )
+
+  @doc """
+  Mark `ids` in `chat` as read (blue ticks). In a group pass `sender:` (who sent
+  them). Other opts: `:type`, `:timestamp`; see `Whatsmeow.Receipt.build_mark_read/4`.
+  """
+  @spec mark_read(session | String.t(), term(), [String.t(), ...], keyword()) ::
+          :ok | {:error, term()}
+  def mark_read(session, chat, [_ | _] = ids, opts \\ []) do
+    with {:ok, chat_jid} <- Whatsmeow.Send.to_jid(chat),
+         {:ok, sender} <- optional_jid(opts[:sender]) do
+      Whatsmeow.Session.send_node(
+        session,
+        Whatsmeow.Receipt.build_mark_read(ids, chat_jid, sender, opts)
+      )
+    end
+  end
+
+  defp optional_jid(nil), do: {:ok, nil}
+  defp optional_jid(jid), do: Whatsmeow.Send.to_jid(jid)
+
   # --- Contacts -------------------------------------------------------------
 
   @doc """

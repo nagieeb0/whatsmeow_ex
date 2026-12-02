@@ -20,7 +20,9 @@ defmodule Whatsmeow.Send do
 
   alias Whatsmeow.Binary.Node
   alias Whatsmeow.IQ
+  alias Whatsmeow.MsgSecret
   alias Whatsmeow.PreKeyBundle
+  alias Whatsmeow.Send.Group
   alias Whatsmeow.Session
   alias Whatsmeow.Signal.{Address, Decrypt, Lock, WireEncrypt}
   alias Whatsmeow.Store.Schemas.Device
@@ -102,15 +104,8 @@ defmodule Whatsmeow.Send do
   """
   @spec send_text(pid() | String.t(), JID.t() | String.t(), String.t(), keyword()) ::
           {:ok, message_id :: String.t()} | {:error, send_error()}
-  def send_text(server, peer, text, opts \\ []) when is_binary(text) do
-    with {:ok, peer_jid} <- to_jid(peer),
-         {:ok, %Device{} = device} <- Session.get_device(server),
-         {:ok, our_ad_jid} <- own_identity(device, peer_jid),
-         :ok <- guard_not_self(our_ad_jid, peer_jid) do
-      inner_proto = %WAWebProtobufsE2E.Message{conversation: text}
-      do_send_dm(server, device, our_ad_jid, peer_jid, inner_proto, "text", opts)
-    end
-  end
+  def send_text(server, peer, text, opts \\ []) when is_binary(text),
+    do: send_message(server, peer, %WAWebProtobufsE2E.Message{conversation: text}, opts)
 
   @doc """
   Send an already-built `%WAWebProtobufsE2E.Message{}` to `peer`.
@@ -136,13 +131,40 @@ defmodule Whatsmeow.Send do
         ) :: {:ok, message_id :: String.t()} | {:error, send_error()}
   def send_message(server, peer, %WAWebProtobufsE2E.Message{} = message, opts \\ []) do
     with {:ok, peer_jid} <- to_jid(peer),
-         {:ok, %Device{} = device} <- Session.get_device(server),
+         {:ok, msg_id} <- route(server, peer_jid, message, opts) do
+      remember_secret(server, peer_jid, msg_id, message)
+      {:ok, msg_id}
+    end
+  end
+
+  defp route(server, %JID{server: "g.us"} = group, message, opts),
+    do: Group.send_message(server, group, message, opts)
+
+  defp route(server, %JID{} = peer_jid, message, opts) do
+    with {:ok, %Device{} = device} <- Session.get_device(server),
          {:ok, our_ad_jid} <- own_identity(device, peer_jid),
          :ok <- guard_not_self(our_ad_jid, peer_jid) do
       msg_type = Keyword.get(opts, :message_type) || message_type(message)
       do_send_dm(server, device, our_ad_jid, peer_jid, message, msg_type, opts)
     end
   end
+
+  # Go's `SendMessage` (`send.go:403-405`): a payload carrying a messageSecret (a
+  # poll, an event) is stored under our own JID, so votes and responses to it
+  # can be decrypted when they come back. Same key shape as the inbound path in
+  # `Session.maybe_store_message_secret/3`.
+  defp remember_secret(server, %JID{} = chat, msg_id, %WAWebProtobufsE2E.Message{
+         messageContextInfo: %{messageSecret: secret}
+       })
+       when is_binary(secret) and secret != "" do
+    with {:ok, %Device{jid: our_jid}} when is_binary(our_jid) <- Session.get_device(server) do
+      MsgSecret.Store.put(our_jid, JID.to_string(chat), our_jid, msg_id, secret)
+    end
+
+    :ok
+  end
+
+  defp remember_secret(_server, _chat, _msg_id, _message), do: :ok
 
   @doc """
   The `<message type=…>` attribute for a payload.
@@ -178,27 +200,29 @@ defmodule Whatsmeow.Send do
     end
   end
 
-  defp unwrap_for_type(%WAWebProtobufsE2E.Message{viewOnceMessage: %{message: inner}})
-       when not is_nil(inner),
-       do: unwrap_for_type(inner)
+  @doc false
+  @spec unwrap_for_type(WAWebProtobufsE2E.Message.t()) :: WAWebProtobufsE2E.Message.t()
+  def unwrap_for_type(%WAWebProtobufsE2E.Message{viewOnceMessage: %{message: inner}})
+      when not is_nil(inner),
+      do: unwrap_for_type(inner)
 
-  defp unwrap_for_type(%WAWebProtobufsE2E.Message{viewOnceMessageV2: %{message: inner}})
-       when not is_nil(inner),
-       do: unwrap_for_type(inner)
+  def unwrap_for_type(%WAWebProtobufsE2E.Message{viewOnceMessageV2: %{message: inner}})
+      when not is_nil(inner),
+      do: unwrap_for_type(inner)
 
-  defp unwrap_for_type(%WAWebProtobufsE2E.Message{viewOnceMessageV2Extension: %{message: inner}})
-       when not is_nil(inner),
-       do: unwrap_for_type(inner)
+  def unwrap_for_type(%WAWebProtobufsE2E.Message{viewOnceMessageV2Extension: %{message: inner}})
+      when not is_nil(inner),
+      do: unwrap_for_type(inner)
 
-  defp unwrap_for_type(%WAWebProtobufsE2E.Message{ephemeralMessage: %{message: inner}})
-       when not is_nil(inner),
-       do: unwrap_for_type(inner)
+  def unwrap_for_type(%WAWebProtobufsE2E.Message{ephemeralMessage: %{message: inner}})
+      when not is_nil(inner),
+      do: unwrap_for_type(inner)
 
-  defp unwrap_for_type(%WAWebProtobufsE2E.Message{documentWithCaptionMessage: %{message: inner}})
-       when not is_nil(inner),
-       do: unwrap_for_type(inner)
+  def unwrap_for_type(%WAWebProtobufsE2E.Message{documentWithCaptionMessage: %{message: inner}})
+      when not is_nil(inner),
+      do: unwrap_for_type(inner)
 
-  defp unwrap_for_type(%WAWebProtobufsE2E.Message{} = msg), do: msg
+  def unwrap_for_type(%WAWebProtobufsE2E.Message{} = msg), do: msg
 
   # Full multi-device E2E fanout. WhatsApp's multi-device protocol won't
   # deliver a single `<message><enc>` — it requires `<message><participants>`
@@ -529,7 +553,9 @@ defmodule Whatsmeow.Send do
   # list or poll appears on any screen. Measured twice from this library on 20
   # September 2026 and written up as "a linked device cannot send buttons",
   # which was reading a missing node as a platform rule.
-  defp declaration_nodes(msg_type, message) do
+  @doc false
+  @spec declaration_nodes(String.t(), WAWebProtobufsE2E.Message.t() | nil) :: [Node.t()]
+  def declaration_nodes(msg_type, message) do
     Enum.reject([poll_node(msg_type, message), biz_node(message)], &is_nil/1)
   end
 
@@ -601,7 +627,9 @@ defmodule Whatsmeow.Send do
 
   defp attach_tctoken(msg_node, _our_jid, _peer_jid), do: msg_node
 
-  defp device_identity_node(%Device{} = device) do
+  @doc false
+  @spec device_identity_node(Device.t()) :: Node.t()
+  def device_identity_node(%Device{} = device) do
     bytes =
       %WAAdv.ADVSignedDeviceIdentity{
         details: device.adv_details,
@@ -826,16 +854,18 @@ defmodule Whatsmeow.Send do
   defp load_identity_pub(our_jid, their_id),
     do: Whatsmeow.Signal.Store.Adapter.load_identity(our_jid, their_id)
 
-  defp to_jid(%JID{} = j), do: {:ok, j}
+  @doc false
+  @spec to_jid(term()) :: {:ok, JID.t()} | {:error, :invalid_peer_jid}
+  def to_jid(%JID{} = j), do: {:ok, j}
 
-  defp to_jid(s) when is_binary(s) do
+  def to_jid(s) when is_binary(s) do
     case JID.parse(s) do
       {:ok, %JID{} = j} -> {:ok, j}
       _ -> {:error, :invalid_peer_jid}
     end
   end
 
-  defp to_jid(_), do: {:error, :invalid_peer_jid}
+  def to_jid(_), do: {:error, :invalid_peer_jid}
 
   # --- low-level builders (unchanged signatures, kept stateless) ---------
 
@@ -1269,21 +1299,16 @@ defmodule Whatsmeow.Send do
 
   defp send_media(server, peer, bytes, kind, opts) do
     with {:ok, peer_jid} <- to_jid(peer),
-         {:ok, %Device{} = device} <- Session.get_device(server),
-         {:ok, our_ad_jid} <- own_identity(device, peer_jid),
-         :ok <- guard_not_self(our_ad_jid, peer_jid),
          {:ok, upload} <- upload_media_bytes(bytes, kind, opts) do
       inner_proto =
         kind
         |> build_media_message_proto(upload, opts)
         |> decorate(opts)
 
-      # Outer `<message type=>` mirrors Go's `sendDM` — it uses "text" even
-      # for media-carrying DMs (the payload kind is implicit in the protobuf,
-      # not in the stanza-level type attr). Earlier `"media"` was a silent
-      # delivery killer: server accepts with `<ack class="message">` but
-      # recipient phone never renders the imageMessage.
-      do_send_dm(server, device, our_ad_jid, peer_jid, inner_proto, "text", opts)
+      # `message_type/1` gives "text" for media, as Go's `sendDM` does: the
+      # payload kind lives in the protobuf, not the stanza. `"media"` was a
+      # silent delivery killer (accepted, never rendered). Groups route too.
+      send_message(server, peer_jid, inner_proto, opts)
     end
   end
 
