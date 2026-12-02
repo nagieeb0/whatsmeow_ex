@@ -57,14 +57,7 @@ defmodule Whatsmeow.AppState do
 
     case sync(device_id, name, opts) do
       {:ok, muts, version} ->
-        # Go's `EmitAppStateEventsOnFullSync` (default off): a first snapshot replays every
-        # contact and chat setting, thousands of events nobody asked for.
-        emit =
-          if full? and not Application.get_env(:whatsmeow_ex, :app_state_events_on_full_sync),
-            do: [],
-            else: muts
-
-        Enum.each(emit, fn m ->
+        Enum.each(events_to_emit(full?, muts), fn m ->
           Whatsmeow.Notifications.broadcast(device_id, %Whatsmeow.Types.Events.AppStateMutation{
             device_id: device_id,
             collection: name,
@@ -105,6 +98,16 @@ defmodule Whatsmeow.AppState do
       {:ok, _unpaired} -> {:error, :not_paired}
       err -> err
     end
+  end
+
+  # Go's `EmitAppStateEventsOnFullSync` (default off): a first snapshot replays every contact and
+  # chat setting, thousands of events nobody asked for. (Unset used to reach `not nil` and raise.)
+  @doc false
+  @spec events_to_emit(boolean(), list()) :: list()
+  def events_to_emit(full?, muts) do
+    if full? and not Application.get_env(:whatsmeow_ex, :app_state_events_on_full_sync, false),
+      do: [],
+      else: muts
   end
 
   defp local_version(session, name) do
