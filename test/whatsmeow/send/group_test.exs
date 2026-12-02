@@ -3,7 +3,9 @@ defmodule Whatsmeow.Send.GroupTest do
 
   alias Whatsmeow.Binary.Node
   alias Whatsmeow.Send.Group
+  alias Whatsmeow.Signal.GroupDecrypt
   alias Whatsmeow.Signal.GroupSession
+  alias Whatsmeow.Signal.SenderKeyWire
   alias Whatsmeow.Types.JID
 
   describe "participant_list_hash_v2/1" do
@@ -168,10 +170,10 @@ defmodule Whatsmeow.Send.GroupTest do
 
     test "encrypt → wire-decode the skmsg envelope cleanly" do
       gs = GroupSession.new(7)
-      {envelope, _gs2} = Whatsmeow.Signal.GroupDecrypt.encrypt_envelope(gs, "hello group")
+      {envelope, _gs2} = GroupDecrypt.encrypt_envelope(gs, "hello group")
 
       assert {:ok, %{iteration: 0, id: 7}, _signed_input, sig} =
-               Whatsmeow.Signal.SenderKeyWire.decode_sender_key_message(envelope)
+               SenderKeyWire.decode_sender_key_message(envelope)
 
       assert byte_size(sig) == 64
     end
@@ -181,7 +183,7 @@ defmodule Whatsmeow.Send.GroupTest do
       libsignal = GroupSession.to_distribution(gs)
 
       wire =
-        Whatsmeow.Signal.SenderKeyWire.encode_sender_key_distribution_message(
+        SenderKeyWire.encode_sender_key_distribution_message(
           %Whatsmeow.Signal.SenderKeyWire.SenderKeyDistributionMessage{
             id: libsignal.id,
             iteration: libsignal.iteration,

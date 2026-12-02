@@ -309,7 +309,7 @@ defmodule Whatsmeow.PreKeys do
     )
     |> Whatsmeow.Repo.all()
     |> Enum.map(fn %PreKey{key_id: id, key: priv} ->
-      %{key_id: id, priv: priv, pub: Whatsmeow.Crypto.Curve25519.public_for(priv)}
+      %{key_id: id, priv: priv, pub: Curve25519.public_for(priv)}
     end)
   rescue
     _ -> []

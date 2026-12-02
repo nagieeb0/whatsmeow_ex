@@ -22,9 +22,9 @@ defmodule Whatsmeow.Transport.HandshakeTest do
   defmodule LoopbackTransport do
     @behaviour Whatsmeow.Transport.WebSocket
 
+    alias WAWebProtobufsWa6.HandshakeMessage
     alias Whatsmeow.Crypto.Curve25519
     alias Whatsmeow.Transport.{Constants, Frame, NoiseHandshake}
-    alias WAWebProtobufsWa6.HandshakeMessage
 
     defstruct [
       :server_pid,

@@ -43,6 +43,7 @@ defmodule Whatsmeow.PairCode do
   alias Whatsmeow.Crypto.{Curve25519, HKDF}
   alias Whatsmeow.IQ
   alias Whatsmeow.Session
+  alias Whatsmeow.Types.JID
 
   # Custom base32 alphabet — WhatsApp uses 1..9 (no 0) + most letters (no I, O, U)
   # for the linking code so users can read it back accurately. The Go upstream
@@ -89,7 +90,7 @@ defmodule Whatsmeow.PairCode do
     noise_pub = Keyword.fetch!(opts, :noise_pub)
 
     with {:ok, phone_digits} <- normalize_phone(phone),
-         jid = phone_digits <> "@" <> Whatsmeow.Types.JID.default_user_server(),
+         jid = phone_digits <> "@" <> JID.default_user_server(),
          {keypair, ephemeral_blob, linking_code} <- generate_ephemeral_key(),
          iq =
            build_hello_iq(jid, ephemeral_blob, noise_pub, %{
@@ -250,7 +251,7 @@ defmodule Whatsmeow.PairCode do
   defp normalize_jid!(%Whatsmeow.Types.JID{} = j), do: j
 
   defp normalize_jid!(s) when is_binary(s) do
-    case Whatsmeow.Types.JID.parse(s) do
+    case JID.parse(s) do
       {:ok, %Whatsmeow.Types.JID{} = j} -> j
       _ -> raise ArgumentError, "pair_code: invalid jid #{inspect(s)}"
     end

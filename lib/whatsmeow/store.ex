@@ -9,6 +9,8 @@ defmodule Whatsmeow.Store do
   Mirrors the surface of `whatsmeow-main/store/store.go`.
   """
 
+  alias Whatsmeow.Crypto.Curve25519
+  alias Whatsmeow.Crypto.XEdDSA
   alias Whatsmeow.Store.Schemas
 
   @type device_id :: String.t()
@@ -65,8 +67,8 @@ defmodule Whatsmeow.Store do
 
     signed_pre_key_sig =
       Keyword.get_lazy(opts, :signed_pre_key_sig, fn ->
-        spk_pub = Whatsmeow.Crypto.Curve25519.public_for(signed_pre_key)
-        Whatsmeow.Crypto.XEdDSA.sign(identity_key, <<5, spk_pub::binary>>)
+        spk_pub = Curve25519.public_for(signed_pre_key)
+        XEdDSA.sign(identity_key, <<5, spk_pub::binary>>)
       end)
 
     jid =
@@ -96,7 +98,7 @@ defmodule Whatsmeow.Store do
   end
 
   defp fresh_private do
-    {_pub, priv} = Whatsmeow.Crypto.Curve25519.generate_keypair()
+    {_pub, priv} = Curve25519.generate_keypair()
     priv
   end
 

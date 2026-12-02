@@ -79,13 +79,18 @@ defmodule Whatsmeow.Session do
   alias Whatsmeow.Crypto.Curve25519
   alias Whatsmeow.IQ
   alias Whatsmeow.Login
+  alias Whatsmeow.Media.Retry
   alias Whatsmeow.MessageInfo
   alias Whatsmeow.Pair
   alias Whatsmeow.PairCode
+  alias Whatsmeow.Signal.Decrypt
   alias Whatsmeow.Signal.MessageBuilder
+  alias Whatsmeow.Signal.Store.Adapter
   alias Whatsmeow.Store.Schemas.Device
   alias Whatsmeow.Transport.{Frame, Handshake, NoiseHandshake, NoiseSocket}
   alias Whatsmeow.Types.Events
+  alias Whatsmeow.Types.JID
+  alias Whatsmeow.User.DeviceCache
 
   # 25 s ± 2.5 s — comfortably under the server's ~30 s idle close.
   # How long the server gets to answer the post-login `<active/>`. Fifteen
@@ -1709,7 +1714,7 @@ defmodule Whatsmeow.Session do
   # :no_decrypt when we surfaced an UndecryptableMessage instead (so the
   # caller skips the post-decrypt <receipt>).
   defp try_decrypt_and_broadcast(state, %Binary.Node{} = msg, info) do
-    case Whatsmeow.Signal.Decrypt.decrypt_message_node(msg, state.device, info) do
+    case Decrypt.decrypt_message_node(msg, state.device, info) do
       {:ok, %{plaintext: plain}} ->
         case MessageBuilder.from_plaintext(plain, info) do
           {:ok, typed_msg, attachments} ->
@@ -1831,8 +1836,8 @@ defmodule Whatsmeow.Session do
         # cached list now instead of waiting out its TTL — otherwise we keep
         # encrypting to a device they removed, and a device they just added
         # sees nothing for up to an hour.
-        _ = Whatsmeow.User.DeviceCache.invalidate(from)
-        _ = Whatsmeow.User.DeviceCache.invalidate(lid)
+        _ = DeviceCache.invalidate(from)
+        _ = DeviceCache.invalidate(lid)
 
         # Per-device pairings inside `<add>` / `<remove>` / `<update>`.
         node
@@ -1996,7 +2001,7 @@ defmodule Whatsmeow.Session do
           %{
             "id" => message_id,
             "type" => "hist_sync",
-            "to" => Whatsmeow.Types.JID.to_non_ad(own)
+            "to" => JID.to_non_ad(own)
           },
           nil
         )
@@ -2110,7 +2115,7 @@ defmodule Whatsmeow.Session do
   # `<notification type="mediaretry">`: the phone's answer to `Media.Retry.request/5`. The host
   # holds the media key, so it gets the parsed notification and calls `Media.Retry.decrypt/2`.
   defp maybe_broadcast_media_retry(state, %Binary.Node{attrs: %{"type" => "mediaretry"}} = node) do
-    case Whatsmeow.Media.Retry.parse_notification(node) do
+    case Retry.parse_notification(node) do
       {:ok, notif} ->
         Whatsmeow.Notifications.broadcast(state.device_id, %Events.MediaRetry{
           device_id: state.device_id,
@@ -2161,12 +2166,12 @@ defmodule Whatsmeow.Session do
   defp maybe_store_message_secret(state, %{raw: raw}, info) do
     with our_jid when is_binary(our_jid) <- own_jid_string(state),
          secret when is_binary(secret) and byte_size(secret) > 0 <- message_secret(raw) do
-      chat = info.from && Whatsmeow.Types.JID.to_string(info.from)
+      chat = info.from && JID.to_string(info.from)
 
       sender =
         cond do
           info.is_from_me? -> our_jid
-          info.participant -> Whatsmeow.Types.JID.to_string(info.participant)
+          info.participant -> JID.to_string(info.participant)
           true -> chat
         end
 
@@ -2214,7 +2219,7 @@ defmodule Whatsmeow.Session do
   defp normalize_jid(%Whatsmeow.Types.JID{} = j), do: j
 
   defp normalize_jid(s) when is_binary(s) do
-    case Whatsmeow.Types.JID.parse(s) do
+    case JID.parse(s) do
       {:ok, %Whatsmeow.Types.JID{} = j} -> j
       _ -> nil
     end
@@ -2361,10 +2366,10 @@ defmodule Whatsmeow.Session do
   # we return `nil` so the retry receipt is sent WITHOUT keys (still
   # better than no retry at all).
   defp build_retry_keys_tuple(%Whatsmeow.Store.Schemas.Device{} = device) do
-    identity_pub = Whatsmeow.Crypto.Curve25519.public_for(device.identity_key)
+    identity_pub = Curve25519.public_for(device.identity_key)
 
     signed_prekey_pub =
-      Whatsmeow.Crypto.Curve25519.public_for(device.signed_pre_key)
+      Curve25519.public_for(device.signed_pre_key)
 
     signed_prekey_node =
       Whatsmeow.PreKeys.signed_pre_key_node(
@@ -2444,7 +2449,7 @@ defmodule Whatsmeow.Session do
   defp undecryptable_reason(_), do: :no_signal_wire_proto
 
   defp own_jid(%Device{jid: jid}) when is_binary(jid) do
-    case Whatsmeow.Types.JID.parse(jid) do
+    case JID.parse(jid) do
       {:ok, j} -> j
       _ -> nil
     end
@@ -2456,7 +2461,7 @@ defmodule Whatsmeow.Session do
   # addressing arrived and `session.ex` never read it — see `MessageInfo`'s
   # `is_from_me?` for what that cost.
   defp own_lid(%Device{lid: lid}) when is_binary(lid) and lid != "" do
-    case Whatsmeow.Types.JID.parse(lid) do
+    case JID.parse(lid) do
       {:ok, j} -> j
       _ -> nil
     end
@@ -2557,7 +2562,7 @@ defmodule Whatsmeow.Session do
         # `:no_bundle`, and the message did not leave until all of them had
         # finished failing. `clear/0` has existed and been documented for this
         # the whole time; nothing in `lib/` had ever called it.
-        Whatsmeow.User.DeviceCache.clear()
+        DeviceCache.clear()
 
         # Update in-memory device so the next reconnect uses login_payload.
         state = %{state | device: result.device}
@@ -2989,7 +2994,7 @@ defmodule Whatsmeow.Session do
               jid
 
             _ ->
-              %Whatsmeow.Types.JID{user: "", server: Whatsmeow.Types.JID.default_user_server()}
+              %JID{user: "", server: JID.default_user_server()}
           end
 
         reply =
@@ -3523,8 +3528,8 @@ defmodule Whatsmeow.Session do
     # Through the Signal store seam rather than a direct query: with a non-Repo
     # adapter this used to answer `false` unconditionally, so a fresh device
     # skipped its initial 812-key upload and every peer's first message failed.
-    Whatsmeow.Signal.Store.Adapter.available?() and
-      Whatsmeow.Signal.Store.Adapter.max_prekey_id(jid) == 0
+    Adapter.available?() and
+      Adapter.max_prekey_id(jid) == 0
   rescue
     _ -> false
   end
@@ -3656,7 +3661,7 @@ defmodule Whatsmeow.Session do
   defp parse_jid_or_nil(nil), do: nil
 
   defp parse_jid_or_nil(s) when is_binary(s) do
-    case Whatsmeow.Types.JID.parse(s) do
+    case JID.parse(s) do
       {:ok, jid} -> jid
       _ -> nil
     end

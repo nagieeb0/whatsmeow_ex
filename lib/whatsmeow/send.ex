@@ -19,12 +19,16 @@ defmodule Whatsmeow.Send do
   require Logger
 
   alias Whatsmeow.Binary.Node
+  alias Whatsmeow.Crypto.Curve25519
   alias Whatsmeow.IQ
+  alias Whatsmeow.Media.Upload
   alias Whatsmeow.MsgSecret
   alias Whatsmeow.PreKeyBundle
+  alias Whatsmeow.Retry.RecentCache
   alias Whatsmeow.Send.Group
   alias Whatsmeow.Session
   alias Whatsmeow.Signal.{Address, Decrypt, Lock, WireEncrypt}
+  alias Whatsmeow.Signal.Store.Adapter
   alias Whatsmeow.Store.Schemas.Device
   alias Whatsmeow.Types.JID
   alias Whatsmeow.User
@@ -384,7 +388,7 @@ defmodule Whatsmeow.Send do
               # again here would clobber anything the receive path stored while
               # this send was on the wire.
               _ =
-                Whatsmeow.Retry.RecentCache.put(
+                RecentCache.put(
                   # Keyed on the canonical identity, bare, so the retry lookup
                   # below finds it whichever address the receipt arrives from.
                   Address.session_key(JID.to_non_ad(peer_jid)),
@@ -845,7 +849,7 @@ defmodule Whatsmeow.Send do
   end
 
   defp load_session(our_jid, their_id),
-    do: Whatsmeow.Signal.Store.Adapter.load_session(our_jid, their_id)
+    do: Adapter.load_session(our_jid, their_id)
 
   # Through the adapter, not straight to the Repo. Reading identity keys from
   # Postgres here while `Whatsmeow.Signal.Decrypt` reads them from whatever store
@@ -853,7 +857,7 @@ defmodule Whatsmeow.Send do
   # same peer — under the DETS adapter the send path would find nothing and fall
   # back to a needless X3DH on every message.
   defp load_identity_pub(our_jid, their_id),
-    do: Whatsmeow.Signal.Store.Adapter.load_identity(our_jid, their_id)
+    do: Adapter.load_identity(our_jid, their_id)
 
   @doc false
   @spec to_jid(term()) :: {:ok, JID.t()} | {:error, :invalid_peer_jid}
@@ -1344,7 +1348,7 @@ defmodule Whatsmeow.Send do
       # by mms-type but the HKDF info is the same string.
       crypto_kind = if kind == :voice, do: :audio, else: kind
 
-      case Whatsmeow.Media.Upload.upload(bytes, crypto_kind, media_conn: media_conn) do
+      case Upload.upload(bytes, crypto_kind, media_conn: media_conn) do
         {:ok, upload} -> {:ok, upload}
         {:error, _} = err -> err
       end
@@ -1606,7 +1610,7 @@ defmodule Whatsmeow.Send do
            bundle
          ) do
       {:ok, envelope, sess} ->
-        _ = Whatsmeow.Signal.Decrypt.stash_identity_pub(device.jid, their_id, bundle.identity_pub)
+        _ = Decrypt.stash_identity_pub(device.jid, their_id, bundle.identity_pub)
 
         # Take the lock for the write alone. The bundle fetch had to stay
         # outside it; the store itself must not.
@@ -1625,7 +1629,7 @@ defmodule Whatsmeow.Send do
   # The steady-state encrypt, running inside the session lock. Everything here is
   # CPU + two local database round-trips; nothing waits on the network.
   defp encrypt_with_existing_session(%Device{} = device, their_id, sess, their_id_pub, plaintext) do
-    our_id_pub = Whatsmeow.Crypto.Curve25519.public_for(device.identity_key)
+    our_id_pub = Curve25519.public_for(device.identity_key)
 
     case WireEncrypt.encrypt_signal_envelope(plaintext, sess, our_id_pub, their_id_pub) do
       {:ok, inner_envelope, new_sess} ->
@@ -1778,7 +1782,7 @@ defmodule Whatsmeow.Send do
   Mirrors Go's `handleRetryReceipt` (`whatsmeow-main/retry.go`).
   """
   def answer_retry(server, %Device{} = device, device_id, %JID{} = from, msg_id) do
-    case Whatsmeow.Retry.RecentCache.get(Address.session_key(JID.to_non_ad(from)), msg_id) do
+    case RecentCache.get(Address.session_key(JID.to_non_ad(from)), msg_id) do
       :not_found ->
         Logger.warning(
           "[whatsmeow] retry receipt for an unknown or expired message id=#{msg_id}",

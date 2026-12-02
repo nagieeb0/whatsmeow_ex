@@ -32,6 +32,7 @@ defmodule Whatsmeow.Pair do
   require Logger
 
   alias Whatsmeow.Binary.Node
+  alias Whatsmeow.ClientPayload.Persona
   alias Whatsmeow.Crypto.{Curve25519, XEdDSA}
   alias Whatsmeow.Store.Schemas.Device
   alias Whatsmeow.Types.Events
@@ -190,7 +191,7 @@ defmodule Whatsmeow.Pair do
             adv_device_sig: device_sig,
             persona:
               device.persona ||
-                Whatsmeow.ClientPayload.Persona.to_map(Whatsmeow.ClientPayload.Persona.configured())
+                Persona.to_map(Persona.configured())
         }
 
       maybe_broadcast_pair_success(updated, business_name, platform)

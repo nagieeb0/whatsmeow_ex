@@ -19,6 +19,7 @@ defmodule Whatsmeow.Signal.GroupSession do
   strips it.
   """
 
+  alias Whatsmeow.Crypto.Curve25519
   alias Whatsmeow.Signal.SenderKeyWire.SenderKeyDistributionMessage
   alias Whatsmeow.Signal.Wire
 
@@ -90,7 +91,7 @@ defmodule Whatsmeow.Signal.GroupSession do
   """
   @spec new(non_neg_integer()) :: t()
   def new(id) when is_integer(id) and id >= 0 do
-    {signing_pub, signing_priv} = Whatsmeow.Crypto.Curve25519.generate_keypair()
+    {signing_pub, signing_priv} = Curve25519.generate_keypair()
 
     %__MODULE__{
       id: id,

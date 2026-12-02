@@ -15,15 +15,16 @@ defmodule Whatsmeow.ClientPayload do
   """
 
   alias Whatsmeow.ClientPayload.Persona
+  alias Whatsmeow.Crypto.Curve25519
   alias Whatsmeow.Store.Schemas.Device
   alias Whatsmeow.WAVersion
 
+  alias WACompanionReg.DeviceProps
   alias WAWebProtobufsWa6.ClientPayload
+  alias WAWebProtobufsWa6.ClientPayload.DevicePairingRegistrationData
   alias WAWebProtobufsWa6.ClientPayload.UserAgent
   alias WAWebProtobufsWa6.ClientPayload.UserAgent.AppVersion
   alias WAWebProtobufsWa6.ClientPayload.WebInfo
-  alias WAWebProtobufsWa6.ClientPayload.DevicePairingRegistrationData
-  alias WACompanionReg.DeviceProps
 
   @doc """
   WA web client version as a 3-tuple. Reads from `Whatsmeow.WAVersion`'s
@@ -204,11 +205,11 @@ defmodule Whatsmeow.ClientPayload do
   end
 
   defp identity_pub(%Device{identity_key: priv}) when byte_size(priv) == 32 do
-    Whatsmeow.Crypto.Curve25519.public_for(priv)
+    Curve25519.public_for(priv)
   end
 
   defp signed_pre_key_pub(%Device{signed_pre_key: priv}) when byte_size(priv) == 32 do
-    Whatsmeow.Crypto.Curve25519.public_for(priv)
+    Curve25519.public_for(priv)
   end
 
   # Parse "1234567890:1@s.whatsapp.net" → {1234567890, 1}. Also handles

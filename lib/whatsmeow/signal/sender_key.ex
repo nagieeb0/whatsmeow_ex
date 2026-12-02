@@ -14,6 +14,8 @@ defmodule Whatsmeow.Signal.SenderKey do
   delivery.
   """
 
+  alias Whatsmeow.Crypto.Curve25519
+
   defstruct [
     :id,
     :chain_key,
@@ -36,7 +38,7 @@ defmodule Whatsmeow.Signal.SenderKey do
     %__MODULE__{
       id: id,
       chain_key: :crypto.strong_rand_bytes(32),
-      signing_key: Whatsmeow.Crypto.Curve25519.generate_keypair()
+      signing_key: Curve25519.generate_keypair()
     }
   end
 end

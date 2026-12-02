@@ -34,6 +34,7 @@ defmodule Whatsmeow.Signal.Store.Adapter do
   """
 
   alias Whatsmeow.Signal.{GroupSession, Session}
+  alias Whatsmeow.Store.Schemas.IdentityKey
 
   @doc "The configured adapter module."
   @spec impl() :: module()
@@ -216,7 +217,7 @@ defmodule Whatsmeow.Signal.Store.Adapter do
   defp postgres_save_identity(our_jid, their_id, identity_pub)
        when is_binary(identity_pub) and byte_size(identity_pub) == 32 do
     %Whatsmeow.Store.Schemas.IdentityKey{}
-    |> Whatsmeow.Store.Schemas.IdentityKey.changeset(%{
+    |> IdentityKey.changeset(%{
       our_jid: our_jid,
       their_id: their_id,
       identity: identity_pub

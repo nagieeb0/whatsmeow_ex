@@ -2,6 +2,7 @@ defmodule Whatsmeow.Media.RetryTest do
   use ExUnit.Case, async: true
 
   alias Whatsmeow.Binary.Node
+  alias Whatsmeow.Crypto.HKDF
   alias Whatsmeow.Media.Retry
   alias Whatsmeow.Media.Retry.Notification
   alias Whatsmeow.Types.JID
@@ -73,8 +74,8 @@ defmodule Whatsmeow.Media.RetryTest do
       plain = notif_proto |> WAMmsRetry.MediaRetryNotification.encode() |> IO.iodata_to_binary()
 
       key =
-        Whatsmeow.Crypto.HKDF.expand(
-          Whatsmeow.Crypto.HKDF.extract(media_key, <<>>),
+        HKDF.expand(
+          HKDF.extract(media_key, <<>>),
           "WhatsApp Media Retry Notification",
           32
         )
@@ -127,8 +128,8 @@ defmodule Whatsmeow.Media.RetryTest do
       plain = "anything"
 
       key =
-        Whatsmeow.Crypto.HKDF.expand(
-          Whatsmeow.Crypto.HKDF.extract(media_key, <<>>),
+        HKDF.expand(
+          HKDF.extract(media_key, <<>>),
           "WhatsApp Media Retry Notification",
           32
         )

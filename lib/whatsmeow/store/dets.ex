@@ -42,6 +42,7 @@ defmodule Whatsmeow.Store.DETS do
 
   require Logger
 
+  alias Whatsmeow.Signal.Store.Adapter
   alias Whatsmeow.Store.Schemas
 
   @table :whatsmeow_dets_devices
@@ -135,11 +136,11 @@ defmodule Whatsmeow.Store.DETS do
 
   @impl true
   def put_identity(our_jid, their_id, identity),
-    do: Whatsmeow.Signal.Store.Adapter.save_identity(our_jid, their_id, identity)
+    do: Adapter.save_identity(our_jid, their_id, identity)
 
   @impl true
   def get_identity(our_jid, their_id) do
-    case Whatsmeow.Signal.Store.Adapter.load_identity(our_jid, their_id) do
+    case Adapter.load_identity(our_jid, their_id) do
       nil -> {:error, :not_found}
       pub -> {:ok, pub}
     end
@@ -147,11 +148,11 @@ defmodule Whatsmeow.Store.DETS do
 
   @impl true
   def put_session(our_jid, their_id, session),
-    do: Whatsmeow.Signal.Store.Adapter.save_session(our_jid, their_id, session)
+    do: Adapter.save_session(our_jid, their_id, session)
 
   @impl true
   def get_session(our_jid, their_id) do
-    case Whatsmeow.Signal.Store.Adapter.load_session(our_jid, their_id) do
+    case Adapter.load_session(our_jid, their_id) do
       {:ok, session} -> {:ok, session}
       _ -> {:error, :not_found}
     end
@@ -159,11 +160,11 @@ defmodule Whatsmeow.Store.DETS do
 
   @impl true
   def put_pre_key(our_jid, key_id, key, _uploaded?),
-    do: Whatsmeow.Signal.Store.Adapter.save_prekeys(our_jid, [%{key_id: key_id, priv: key}])
+    do: Adapter.save_prekeys(our_jid, [%{key_id: key_id, priv: key}])
 
   @impl true
   def get_pre_key(our_jid, key_id) do
-    case Whatsmeow.Signal.Store.Adapter.load_prekey(our_jid, key_id) do
+    case Adapter.load_prekey(our_jid, key_id) do
       nil -> {:error, :not_found}
       priv -> {:ok, priv}
     end

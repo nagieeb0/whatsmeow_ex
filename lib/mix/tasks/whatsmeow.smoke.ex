@@ -51,7 +51,12 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
   alias Whatsmeow.Pair
   alias Whatsmeow.QRChannel
   alias Whatsmeow.Receipt
+  alias Whatsmeow.Signal.Store.Postgres
+  alias Whatsmeow.Signal.Wire
+  alias Whatsmeow.Signal.WireDecrypt
   alias Whatsmeow.Store.Schemas.Device
+  alias Whatsmeow.Store.Schemas.IdentityKey
+  alias Whatsmeow.Types.JID
   alias Whatsmeow.WAVersion
 
   alias Whatsmeow.Transport.{
@@ -1053,7 +1058,7 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
   defp parse_jid_or_nil(nil), do: nil
 
   defp parse_jid_or_nil(s) when is_binary(s) do
-    case Whatsmeow.Types.JID.parse(s) do
+    case JID.parse(s) do
       {:ok, j} -> j
       _ -> nil
     end
@@ -1087,9 +1092,9 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
 
   defp decrypt_pkmsg(state, envelope, %MessageInfo{from: their_jid}) do
     %{device: device} = state
-    their_id = Whatsmeow.Types.JID.to_string(their_jid)
+    their_id = JID.to_string(their_jid)
 
-    case Whatsmeow.Signal.WireDecrypt.decrypt_prekey_envelope(
+    case WireDecrypt.decrypt_prekey_envelope(
            envelope,
            device.identity_key,
            device.signed_pre_key,
@@ -1109,7 +1114,7 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
         stash_identity_pub(
           device.jid,
           their_id,
-          Whatsmeow.Signal.Wire.strip_djb_type(pkmsg_struct.identityKey || <<>>)
+          Wire.strip_djb_type(pkmsg_struct.identityKey || <<>>)
         )
 
       {:error, reason} ->
@@ -1121,14 +1126,14 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
 
   defp decrypt_msg(state, envelope, %MessageInfo{from: their_jid}) do
     %{device: device} = state
-    their_id = Whatsmeow.Types.JID.to_string(their_jid)
+    their_id = JID.to_string(their_jid)
 
-    with {:ok, sess} <- Whatsmeow.Signal.Store.Postgres.get(device.jid, their_id),
+    with {:ok, sess} <- Postgres.get(device.jid, their_id),
          their_id_pub when is_binary(their_id_pub) <-
            lookup_their_identity_pub(device.jid, their_id) do
-      our_id_pub = Whatsmeow.Crypto.Curve25519.public_for(device.identity_key)
+      our_id_pub = Curve25519.public_for(device.identity_key)
 
-      case Whatsmeow.Signal.WireDecrypt.decrypt_signal_envelope(
+      case WireDecrypt.decrypt_signal_envelope(
              envelope,
              sess,
              our_id_pub,
@@ -1172,7 +1177,7 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
   end
 
   defp persist_session(our_jid, their_id, session) do
-    case Whatsmeow.Signal.Store.Postgres.put(our_jid, their_id, session) do
+    case Postgres.put(our_jid, their_id, session) do
       :ok ->
         Mix.shell().info("    ✓ Signal session persisted (their_id=#{their_id})")
 
@@ -1186,7 +1191,7 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
 
   defp stash_identity_pub(our_jid, their_id, identity_pub) when byte_size(identity_pub) == 32 do
     %Whatsmeow.Store.Schemas.IdentityKey{}
-    |> Whatsmeow.Store.Schemas.IdentityKey.changeset(%{
+    |> IdentityKey.changeset(%{
       our_jid: our_jid,
       their_id: their_id,
       identity: identity_pub

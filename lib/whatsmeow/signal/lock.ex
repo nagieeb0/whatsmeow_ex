@@ -47,6 +47,8 @@ defmodule Whatsmeow.Signal.Lock do
 
   require Logger
 
+  alias Ecto.Adapters.SQL
+
   # Advisory-lock namespace ("WA"), so our locks can never collide with an
   # advisory lock the host application takes for its own reasons.
   @classid 0x5741
@@ -87,7 +89,7 @@ defmodule Whatsmeow.Signal.Lock do
           fn ->
             # Transaction-scoped: released on COMMIT, ROLLBACK, or a dropped
             # connection. Nothing to unwind by hand.
-            Ecto.Adapters.SQL.query!(
+            SQL.query!(
               Whatsmeow.Repo,
               "SELECT pg_advisory_xact_lock($1, $2)",
               [@classid, objid]

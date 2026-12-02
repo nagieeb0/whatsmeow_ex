@@ -1,6 +1,8 @@
 defmodule Whatsmeow.Store.DETSTest do
   use ExUnit.Case, async: false
 
+  alias Whatsmeow.Crypto.Curve25519
+  alias Whatsmeow.Crypto.XEdDSA
   alias Whatsmeow.Store
   alias Whatsmeow.Store.DETS
 
@@ -37,10 +39,10 @@ defmodule Whatsmeow.Store.DETSTest do
     # cannot drift between them.
     {:ok, device} = Store.new_device(client_id: "bot-1")
 
-    spk_pub = Whatsmeow.Crypto.Curve25519.public_for(device.signed_pre_key)
-    id_pub = Whatsmeow.Crypto.Curve25519.public_for(device.identity_key)
+    spk_pub = Curve25519.public_for(device.signed_pre_key)
+    id_pub = Curve25519.public_for(device.identity_key)
 
-    assert Whatsmeow.Crypto.XEdDSA.verify(id_pub, <<5, spk_pub::binary>>, device.signed_pre_key_sig)
+    assert XEdDSA.verify(id_pub, <<5, spk_pub::binary>>, device.signed_pre_key_sig)
   end
 
   test "survives the table being closed and reopened" do

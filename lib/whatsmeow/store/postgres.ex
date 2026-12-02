@@ -8,7 +8,9 @@ defmodule Whatsmeow.Store.Postgres do
 
   @behaviour Whatsmeow.Store
 
+  alias Ecto.Adapters.SQL
   alias Whatsmeow.Repo
+  alias Whatsmeow.Signal.Address
   alias Whatsmeow.Store.Schemas
 
   # One peer, one session key.
@@ -41,7 +43,7 @@ defmodule Whatsmeow.Store.Postgres do
   # `Whatsmeow.Signal.Store.Adapter`. They canonicalise anyway, through the same
   # module the live path uses, so a future caller cannot reintroduce the split
   # by picking the other direction. An unmapped peer is left exactly as it is.
-  defp canonical(their_id), do: Whatsmeow.Signal.Address.session_key(their_id)
+  defp canonical(their_id), do: Address.session_key(their_id)
 
   @impl true
   def new_device(opts) do
@@ -179,7 +181,7 @@ defmodule Whatsmeow.Store.Postgres do
             # The per-table tolerance the comment describes never worked.
             #
             # A savepoint is what makes one statement's failure local to it.
-            case Ecto.Adapters.SQL.query(Repo, sql, params, mode: :savepoint) do
+            case SQL.query(Repo, sql, params, mode: :savepoint) do
               {:ok, _} ->
                 :ok
 

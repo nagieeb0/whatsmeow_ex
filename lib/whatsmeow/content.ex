@@ -31,6 +31,7 @@ defmodule Whatsmeow.Content do
   `build_*` for the same historical reason and work identically.
   """
 
+  alias Whatsmeow.MsgSecret.Store
   alias Whatsmeow.Types.JID
 
   @type message :: WAWebProtobufsE2E.Message.t()
@@ -403,7 +404,7 @@ defmodule Whatsmeow.Content do
     chat_s = to_jid_string(chat)
     sender_s = to_jid_string(sender) || chat_s
 
-    case Whatsmeow.MsgSecret.Store.get(our_jid, chat_s, sender_s, poll_id) do
+    case Store.get(our_jid, chat_s, sender_s, poll_id) do
       {:ok, secret} ->
         plaintext =
           %WAWebProtobufsE2E.PollVoteMessage{
