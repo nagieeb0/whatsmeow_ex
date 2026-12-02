@@ -12,6 +12,7 @@ defmodule Whatsmeow.Profile do
   alias Jason.OrderedObject
   alias Whatsmeow.Binary.Node
   alias Whatsmeow.IQ
+  alias Whatsmeow.Mex
   alias Whatsmeow.PrivacyToken
   alias Whatsmeow.Session
   alias Whatsmeow.Types.JID
@@ -58,8 +59,8 @@ defmodule Whatsmeow.Profile do
 
   # --- About (status text) ----------------------------------------------------
 
-  # user.go:166 `SetStatusMessage` → newsletter.go:172 `sendMexIQ`: a w:mex
-  # GraphQL mutation with the JSON `{"variables":{"input":SetStatusInput}}`.
+  # user.go:166 `SetStatusMessage` → newsletter.go:172 `sendMexIQ` (`Whatsmeow.Mex`):
+  # a GraphQL mutation with the JSON `{"variables":{"input":SetStatusInput}}`.
   @doc "Build the `w:mex` IQ that sets our About text (`nil` clears it); opts `:emoji`, `:duration_seconds`."
   @spec build_set_status_message_iq(String.t() | nil, keyword()) :: Node.t()
   def build_set_status_message_iq(text, opts \\ []) when is_binary(text) or is_nil(text) do
@@ -68,14 +69,11 @@ defmodule Whatsmeow.Profile do
       |> append_if(Keyword.get(opts, :emoji), &{"emoji", OrderedObject.new([{"content", &1}])})
       |> Kernel.++([{"ephemeral_duration_sec", Keyword.get(opts, :duration_seconds, 0)}])
 
-    payload =
-      Jason.encode!(
-        OrderedObject.new([{"variables", OrderedObject.new([{"input", OrderedObject.new(input)}])}])
-      )
-
-    iq(opts, "w:mex", "get", nil, [
-      Node.new("query", %{"query_id" => @mutation_update_text_status}, payload)
-    ])
+    Mex.build_query_iq(
+      @mutation_update_text_status,
+      OrderedObject.new([{"input", OrderedObject.new(input)}]),
+      opts
+    )
   end
 
   @doc "Set our About text, shown in our profile. Mirrors Go's `SetStatusMessage` (user.go:166)."
@@ -83,37 +81,8 @@ defmodule Whatsmeow.Profile do
           :ok | {:error, term()}
   def set_status_message(session, text, opts \\ []) do
     with {:ok, resp} <- request(session, build_set_status_message_iq(text, opts), opts),
-         {:ok, _data} <- parse_mex_result(resp) do
+         {:ok, _data} <- Mex.parse_result(resp) do
       :ok
-    end
-  end
-
-  # newsletter.go:197-236: `<result>` holds a GraphQL JSON envelope; the argo
-  # binary format is rejected in Go too ("argo decoding is currently broken").
-  @doc "Parse a `w:mex` reply's `<result>` JSON into `{:ok, data}`, or `{:error, {:graphql, errors}}`."
-  @spec parse_mex_result(Node.t()) :: {:ok, term()} | {:error, term()}
-  def parse_mex_result(%Node{} = resp) do
-    case Node.get_child(resp, "result") do
-      %Node{attrs: %{"format" => "argo"}} ->
-        {:error, :argo_unsupported}
-
-      %Node{content: json} when is_binary(json) ->
-        decode_graphql(json)
-
-      %Node{} ->
-        {:error, :unexpected_mex_content}
-
-      nil ->
-        {:error, {:missing_node, "result"}}
-    end
-  end
-
-  defp decode_graphql(json) do
-    case Jason.decode(json) do
-      {:ok, %{"errors" => [_ | _] = errors}} -> {:error, {:graphql, errors}}
-      {:ok, envelope} when is_map(envelope) -> {:ok, Map.get(envelope, "data")}
-      {:ok, _} -> {:error, :unexpected_mex_content}
-      {:error, reason} -> {:error, {:bad_json, reason}}
     end
   end
 

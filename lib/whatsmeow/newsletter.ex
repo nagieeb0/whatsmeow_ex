@@ -1,28 +1,44 @@
 defmodule Whatsmeow.Newsletter do
-  @moduledoc """
-  WhatsApp Channel (newsletter) live operations.
+  @moduledoc "WhatsApp Channel (newsletter) operations: live updates, reactions, views, and the `w:mex` metadata queries (Go newsletter.go)."
 
-  The full upstream Newsletter API includes CRUD + discovery via MEX
-  (`xmlns="w:mex"`) GraphQL-style queries that require a query-id table +
-  JSON variables / responses. This module ships the **direct-IQ** subset
-  any channel bot actually needs:
-
-  * subscribe to live updates (temporary per-session subscription)
-  * mark a message as viewed (increments WhatsApp's view counter)
-  * send / remove a reaction
-
-  Mirrors `whatsmeow-main/newsletter.go`. The MEX-based CreateNewsletter /
-  FollowNewsletter / GetNewsletterMessages family is a follow-up — they
-  need the `argo` self-describing-codec wired into a GraphQL query layer.
-  """
-
+  alias Jason.OrderedObject
   alias Whatsmeow.Binary.Node
   alias Whatsmeow.IQ
+  alias Whatsmeow.Mex
+  alias Whatsmeow.Profile.PictureInfo
   alias Whatsmeow.Session
   alias Whatsmeow.Types.JID
+  alias Whatsmeow.Types.Newsletter, as: Metadata
+  alias Whatsmeow.Types.Newsletter.Message
+  alias Whatsmeow.Types.Newsletter.Text
+  alias Whatsmeow.Types.Newsletter.ThreadMeta
+  alias Whatsmeow.Types.Newsletter.ViewerMeta
+
+  require Logger
 
   @namespace "newsletter"
   @default_timeout 30_000
+
+  # newsletter.go:113-127, the web-client query ids. Go swaps in the desktop ids
+  # (newsletter.go:141 `convertQueryID`) only without `WebInfo` in the client
+  # payload; ours always carries it (`Whatsmeow.ClientPayload`).
+  @query_fetch_newsletter "6563316087068696"
+  @query_subscribed_newsletters "6388546374527196"
+  @mutation_mute_newsletter "6274038279359549"
+  @mutation_unmute_newsletter "6068417879924485"
+  @mutation_create_newsletter "6234210096708695"
+  @mutation_unfollow_newsletter "6392786840836363"
+  @mutation_follow_newsletter "9926858900719341"
+
+  # types/newsletter.go:21-99 enum values (lowercased by Go's UnmarshalText).
+  @states %{"active" => :active, "suspended" => :suspended, "geosuspended" => :geosuspended}
+  @verifications %{"verified" => :verified, "unverified" => :unverified}
+  @reaction_modes %{"all" => :all, "basic" => :basic, "none" => :none, "blocklist" => :blocklist}
+  @mutes %{"on" => :on, "off" => :off}
+  @roles %{"subscriber" => :subscriber, "guest" => :guest, "admin" => :admin, "owner" => :owner}
+
+  # user.go:32 `NewsletterLinkPrefix`.
+  @link_prefix "https://whatsapp.com/channel/"
 
   # --- Builders --------------------------------------------------------------
 
@@ -137,16 +153,9 @@ defmodule Whatsmeow.Newsletter do
     timeout = Keyword.get(opts, :timeout, @default_timeout)
     iq = build_subscribe_live_updates_iq(channel_jid, opts)
 
-    with {:ok, resp} <- Session.send_iq(session, iq, timeout),
+    with {:ok, resp} <- session |> Session.send_iq(iq, timeout) |> IQ.check(),
          %Node{} = lu <- Node.get_child(resp, "live_updates") do
-      duration =
-        case Node.attr(lu, "duration") do
-          n when is_integer(n) -> n
-          s when is_binary(s) -> elem(Integer.parse(s), 0)
-          _ -> 0
-        end
-
-      {:ok, duration}
+      {:ok, to_int(Node.attr(lu, "duration")) || 0}
     else
       nil -> {:error, :missing_live_updates_node}
       err -> err
@@ -180,6 +189,515 @@ defmodule Whatsmeow.Newsletter do
     node = build_send_reaction_node(channel_jid, server_id, reaction, opts)
     Session.send_node(session, node)
   end
+
+  # --- MEX builders ----------------------------------------------------------
+
+  # newsletter.go:249 `getNewsletterInfo` + :267 `GetNewsletterInfo`.
+  @doc "Build the `w:mex` IQ fetching a channel's metadata by JID, with our viewer metadata."
+  @spec build_get_info_iq(JID.t() | String.t(), keyword()) :: Node.t()
+  def build_get_info_iq(channel_jid, opts \\ []) do
+    {:ok, jid} = to_newsletter_jid(channel_jid)
+    build_fetch_iq(%{"key" => JID.to_string(jid), "type" => "JID"}, true, opts)
+  end
+
+  # newsletter.go:279 `GetNewsletterInfoWithInvite`: a full link or just its code.
+  @doc "Build the `w:mex` IQ fetching a channel's metadata by invite link or code (no viewer metadata)."
+  @spec build_get_info_with_invite_iq(String.t(), keyword()) :: Node.t()
+  def build_get_info_with_invite_iq(key, opts \\ []) when is_binary(key) do
+    build_fetch_iq(%{"key" => strip_link(key), "type" => "INVITE"}, false, opts)
+  end
+
+  # newsletter.go:291 `GetSubscribedNewsletters`: empty variables.
+  @doc "Build the `w:mex` IQ listing every channel we follow."
+  @spec build_get_subscribed_iq(keyword()) :: Node.t()
+  def build_get_subscribed_iq(opts \\ []) do
+    Mex.build_query_iq(@query_subscribed_newsletters, %{}, opts)
+  end
+
+  # newsletter.go:303-327 `CreateNewsletterParams` / `CreateNewsletter`: struct
+  # field order, `description` and `picture` omitted when empty, picture base64.
+  @doc "Build the `w:mex` IQ creating a channel; opts `:description`, `:picture` (JPEG bytes)."
+  @spec build_create_iq(String.t(), keyword()) :: Node.t()
+  def build_create_iq(name, opts \\ []) when is_binary(name) do
+    params =
+      [{"name", name}]
+      |> append_present("description", Keyword.get(opts, :description))
+      |> append_present("picture", encode_picture(Keyword.get(opts, :picture)))
+
+    Mex.build_query_iq(
+      @mutation_create_newsletter,
+      %{"newsletter_input" => OrderedObject.new(params)},
+      opts
+    )
+  end
+
+  # newsletter.go:351 `NewsletterToggleMute`.
+  @doc "Build the `w:mex` IQ muting (`true`) or unmuting (`false`) a channel."
+  @spec build_toggle_mute_iq(JID.t() | String.t(), boolean(), keyword()) :: Node.t()
+  def build_toggle_mute_iq(channel_jid, mute?, opts \\ []) when is_boolean(mute?) do
+    query = if mute?, do: @mutation_mute_newsletter, else: @mutation_unmute_newsletter
+    build_newsletter_id_iq(query, channel_jid, opts)
+  end
+
+  # newsletter.go:363 `FollowNewsletter`.
+  @doc "Build the `w:mex` IQ following (joining) a channel."
+  @spec build_follow_iq(JID.t() | String.t(), keyword()) :: Node.t()
+  def build_follow_iq(channel_jid, opts \\ []),
+    do: build_newsletter_id_iq(@mutation_follow_newsletter, channel_jid, opts)
+
+  # newsletter.go:371 `UnfollowNewsletter`.
+  @doc "Build the `w:mex` IQ unfollowing (leaving) a channel."
+  @spec build_unfollow_iq(JID.t() | String.t(), keyword()) :: Node.t()
+  def build_unfollow_iq(channel_jid, opts \\ []),
+    do: build_newsletter_id_iq(@mutation_unfollow_newsletter, channel_jid, opts)
+
+  # --- Direct-IQ builders ----------------------------------------------------
+
+  # newsletter.go:334 `AcceptTOSNotice`; Go's example for channel creation: ("20601218", "5").
+  @doc "Build the `tos` IQ accepting terms-of-service notice `id` at `stage`."
+  @spec build_accept_tos_notice_iq(String.t(), String.t(), keyword()) :: Node.t()
+  def build_accept_tos_notice_iq(notice_id, stage, opts \\ [])
+      when is_binary(notice_id) and is_binary(stage) do
+    Node.new(
+      "iq",
+      %{
+        "id" => Keyword.get(opts, :id) || IQ.generate_id(),
+        "xmlns" => "tos",
+        "type" => "set",
+        "to" => server_jid()
+      },
+      [Node.new("notice", %{"id" => notice_id, "stage" => stage}, nil)]
+    )
+  end
+
+  # newsletter.go:384 `GetNewsletterMessages`: `count` / `before` only when non-zero.
+  @doc "Build the `newsletter` IQ fetching a channel's messages; opts `:count`, `:before` (server id)."
+  @spec build_get_messages_iq(JID.t() | String.t(), keyword()) :: Node.t()
+  def build_get_messages_iq(channel_jid, opts \\ []) do
+    {:ok, jid} = to_newsletter_jid(channel_jid)
+
+    attrs =
+      %{"type" => "jid", "jid" => jid}
+      |> put_nonzero("count", Keyword.get(opts, :count))
+      |> put_nonzero("before", Keyword.get(opts, :before))
+
+    newsletter_get_iq(server_jid(), [Node.new("messages", attrs, nil)], opts)
+  end
+
+  # newsletter.go:425 `GetNewsletterMessageUpdates`: sent to the channel itself.
+  @doc "Build the `newsletter` IQ fetching view/reaction updates; opts `:count`, `:since` (DateTime or unix s), `:after`."
+  @spec build_get_message_updates_iq(JID.t() | String.t(), keyword()) :: Node.t()
+  def build_get_message_updates_iq(channel_jid, opts \\ []) do
+    {:ok, jid} = to_newsletter_jid(channel_jid)
+
+    attrs =
+      %{}
+      |> put_nonzero("count", Keyword.get(opts, :count))
+      |> put_nonzero("since", unix(Keyword.get(opts, :since)))
+      |> put_nonzero("after", Keyword.get(opts, :after))
+
+    newsletter_get_iq(jid, [Node.new("message_updates", attrs, nil)], opts)
+  end
+
+  # --- Parsers ---------------------------------------------------------------
+
+  # types/newsletter.go:100-148 json tags; enums lowercased like Go's UnmarshalText.
+  @doc "Parse a GraphQL `NewsletterMetadata` JSON object into `%Whatsmeow.Types.Newsletter{}` (`nil` stays `nil`)."
+  @spec parse_metadata(map() | nil) :: {:ok, Metadata.t() | nil} | {:error, term()}
+  def parse_metadata(nil), do: {:ok, nil}
+
+  def parse_metadata(%{} = json) do
+    with {:ok, jid} <- parse_newsletter_id(json["id"]),
+         {:ok, thread} <- parse_thread_meta(json["thread_metadata"] || %{}) do
+      {:ok,
+       %Metadata{
+         jid: jid,
+         state: json |> get_in(["state", "type"]) |> enum(@states),
+         thread_meta: thread,
+         viewer_meta: parse_viewer_meta(json["viewer_metadata"])
+       }}
+    end
+  end
+
+  def parse_metadata(other), do: {:error, {:bad_newsletter_metadata, other}}
+
+  @doc "Parse a `GetNewsletterMessages` reply (`<iq><messages>`) into `[%Message{}]`."
+  @spec parse_messages_reply(Node.t()) :: {:ok, [Message.t()]} | {:error, term()}
+  def parse_messages_reply(%Node{} = resp) do
+    case Node.get_child(resp, "messages") do
+      %Node{} = messages -> {:ok, parse_messages(messages)}
+      nil -> {:error, {:missing_node, "messages"}}
+    end
+  end
+
+  @doc "Parse a `GetNewsletterMessageUpdates` reply (`<iq><message_updates><messages>`) into `[%Message{}]`."
+  @spec parse_message_updates_reply(Node.t()) :: {:ok, [Message.t()]} | {:error, term()}
+  def parse_message_updates_reply(%Node{} = resp) do
+    with %Node{} = updates <- Node.get_child(resp, "message_updates"),
+         %Node{} = messages <- Node.get_child(updates, "messages") do
+      {:ok, parse_messages(messages)}
+    else
+      nil -> {:error, {:missing_node, "messages"}}
+    end
+  end
+
+  # notification.go:369 `parseNewsletterMessages`: non-`<message>` children skipped,
+  # an undecodable `<plaintext>` leaves `message: nil` (Go logs and continues).
+  @doc "Parse the `<message>` children of a `<messages>` node into `[%Message{}]`."
+  @spec parse_messages(Node.t()) :: [Message.t()]
+  def parse_messages(%Node{} = node) do
+    for %Node{tag: "message"} = child <- Node.children(node), do: parse_message(child)
+  end
+
+  # --- MEX live wrappers -----------------------------------------------------
+
+  @doc "Fetch a followed channel's metadata. Mirrors Go's `GetNewsletterInfo` (newsletter.go:267)."
+  @spec get_info(pid() | String.t(), JID.t() | String.t(), keyword()) ::
+          {:ok, Metadata.t() | nil} | {:error, term()}
+  def get_info(session, channel_jid, opts \\ []) do
+    with {:ok, jid} <- to_newsletter_jid(channel_jid) do
+      fetch(session, build_get_info_iq(jid, opts), "xwa2_newsletter", opts)
+    end
+  end
+
+  @doc "Fetch a channel's metadata from an invite link or code. Mirrors Go's `GetNewsletterInfoWithInvite` (newsletter.go:279)."
+  @spec get_info_with_invite(pid() | String.t(), String.t(), keyword()) ::
+          {:ok, Metadata.t() | nil} | {:error, term()}
+  def get_info_with_invite(session, key, opts \\ []) do
+    fetch(session, build_get_info_with_invite_iq(key, opts), "xwa2_newsletter", opts)
+  end
+
+  @doc "List the channels we follow. Mirrors Go's `GetSubscribedNewsletters` (newsletter.go:291)."
+  @spec get_subscribed(pid() | String.t(), keyword()) :: {:ok, [Metadata.t()]} | {:error, term()}
+  def get_subscribed(session, opts \\ []) do
+    with {:ok, data} <- mex(session, build_get_subscribed_iq(opts), opts) do
+      data |> data_field("xwa2_newsletter_subscribed") |> List.wrap() |> parse_all()
+    end
+  end
+
+  @doc "Create a channel (accept ToS notice 20601218 first). Mirrors Go's `CreateNewsletter` (newsletter.go:314)."
+  @spec create(pid() | String.t(), String.t(), keyword()) ::
+          {:ok, Metadata.t() | nil} | {:error, term()}
+  def create(session, name, opts \\ []) do
+    fetch(session, build_create_iq(name, opts), "xwa2_newsletter_create", opts)
+  end
+
+  @doc "Mute (`true`) or unmute (`false`) a channel. Mirrors Go's `NewsletterToggleMute` (newsletter.go:351)."
+  @spec toggle_mute(pid() | String.t(), JID.t() | String.t(), boolean(), keyword()) ::
+          :ok | {:error, term()}
+  def toggle_mute(session, channel_jid, mute?, opts \\ []) do
+    with {:ok, jid} <- to_newsletter_jid(channel_jid) do
+      mex_ok(session, build_toggle_mute_iq(jid, mute?, opts), opts)
+    end
+  end
+
+  @doc "Follow (join) a channel. Mirrors Go's `FollowNewsletter` (newsletter.go:363)."
+  @spec follow(pid() | String.t(), JID.t() | String.t(), keyword()) :: :ok | {:error, term()}
+  def follow(session, channel_jid, opts \\ []) do
+    with {:ok, jid} <- to_newsletter_jid(channel_jid) do
+      mex_ok(session, build_follow_iq(jid, opts), opts)
+    end
+  end
+
+  @doc "Unfollow (leave) a channel. Mirrors Go's `UnfollowNewsletter` (newsletter.go:371)."
+  @spec unfollow(pid() | String.t(), JID.t() | String.t(), keyword()) :: :ok | {:error, term()}
+  def unfollow(session, channel_jid, opts \\ []) do
+    with {:ok, jid} <- to_newsletter_jid(channel_jid) do
+      mex_ok(session, build_unfollow_iq(jid, opts), opts)
+    end
+  end
+
+  # --- Direct-IQ live wrappers -----------------------------------------------
+
+  @doc "Accept a terms-of-service notice. Mirrors Go's `AcceptTOSNotice` (newsletter.go:334)."
+  @spec accept_tos_notice(pid() | String.t(), String.t(), String.t(), keyword()) ::
+          :ok | {:error, term()}
+  def accept_tos_notice(session, notice_id, stage, opts \\ []) do
+    iq = build_accept_tos_notice_iq(notice_id, stage, opts)
+
+    with {:ok, _resp} <- request(session, iq, opts) do
+      :ok
+    end
+  end
+
+  @doc "Fetch a channel's messages, newest first page. Mirrors Go's `GetNewsletterMessages` (newsletter.go:384)."
+  @spec get_messages(pid() | String.t(), JID.t() | String.t(), keyword()) ::
+          {:ok, [Message.t()]} | {:error, term()}
+  def get_messages(session, channel_jid, opts \\ []) do
+    with {:ok, jid} <- to_newsletter_jid(channel_jid),
+         {:ok, resp} <- request(session, build_get_messages_iq(jid, opts), opts) do
+      parse_messages_reply(resp)
+    end
+  end
+
+  @doc "Fetch view/reaction-count updates for a channel's messages. Mirrors Go's `GetNewsletterMessageUpdates` (newsletter.go:425)."
+  @spec get_message_updates(pid() | String.t(), JID.t() | String.t(), keyword()) ::
+          {:ok, [Message.t()]} | {:error, term()}
+  def get_message_updates(session, channel_jid, opts \\ []) do
+    with {:ok, jid} <- to_newsletter_jid(channel_jid),
+         {:ok, resp} <- request(session, build_get_message_updates_iq(jid, opts), opts) do
+      parse_message_updates_reply(resp)
+    end
+  end
+
+  # --- MEX / parse helpers ---------------------------------------------------
+
+  defp build_fetch_iq(input, viewer_meta?, opts) do
+    Mex.build_query_iq(
+      @query_fetch_newsletter,
+      %{
+        "fetch_creation_time" => true,
+        "fetch_full_image" => true,
+        "fetch_viewer_metadata" => viewer_meta?,
+        "input" => input
+      },
+      opts
+    )
+  end
+
+  defp build_newsletter_id_iq(query_id, channel_jid, opts) do
+    {:ok, jid} = to_newsletter_jid(channel_jid)
+    Mex.build_query_iq(query_id, %{"newsletter_id" => JID.to_string(jid)}, opts)
+  end
+
+  defp newsletter_get_iq(to, content, opts) do
+    Node.new(
+      "iq",
+      %{
+        "id" => Keyword.get(opts, :id) || IQ.generate_id(),
+        "xmlns" => @namespace,
+        "type" => "get",
+        "to" => to
+      },
+      content
+    )
+  end
+
+  defp request(session, iq, opts) do
+    session
+    |> Session.send_iq(iq, Keyword.get(opts, :timeout, @default_timeout))
+    |> IQ.check()
+  end
+
+  defp mex(session, iq, opts) do
+    with {:ok, resp} <- request(session, iq, opts), do: Mex.parse_result(resp)
+  end
+
+  defp mex_ok(session, iq, opts) do
+    with {:ok, _data} <- mex(session, iq, opts), do: :ok
+  end
+
+  defp fetch(session, iq, field, opts) do
+    with {:ok, data} <- mex(session, iq, opts), do: parse_metadata(data_field(data, field))
+  end
+
+  defp data_field(%{} = data, field), do: data[field]
+  defp data_field(_data, _field), do: nil
+
+  defp parse_all(items) do
+    items
+    |> Enum.reduce_while({:ok, []}, fn item, {:ok, acc} ->
+      case parse_metadata(item) do
+        {:ok, nil} -> {:cont, {:ok, acc}}
+        {:ok, meta} -> {:cont, {:ok, [meta | acc]}}
+        err -> {:halt, err}
+      end
+    end)
+    |> then(fn
+      {:ok, acc} -> {:ok, Enum.reverse(acc)}
+      err -> err
+    end)
+  end
+
+  defp parse_newsletter_id(id) when is_binary(id) do
+    case JID.parse(id) do
+      {:ok, %JID{} = jid} -> {:ok, jid}
+      _ -> {:error, {:bad_newsletter_id, id}}
+    end
+  end
+
+  defp parse_newsletter_id(id), do: {:error, {:bad_newsletter_id, id}}
+
+  defp parse_thread_meta(%{} = t) do
+    with {:ok, created} <- unix_string(t["creation_time"], :second),
+         {:ok, name} <- parse_text(t["name"]),
+         {:ok, description} <- parse_text(t["description"]),
+         {:ok, subscribers} <- count_string(t["subscribers_count"]) do
+      {:ok,
+       %ThreadMeta{
+         creation_time: created,
+         invite_code: t["invite"],
+         name: name,
+         description: description,
+         subscriber_count: subscribers,
+         verification: enum(t["verification"], @verifications),
+         picture: parse_picture(t["picture"]),
+         preview: parse_picture(t["preview"]),
+         reaction_codes:
+           t
+           |> get_in(["settings", "reaction_codes", "value"])
+           |> enum(@reaction_modes)
+       }}
+    end
+  end
+
+  defp parse_text(nil), do: {:ok, %Text{}}
+
+  defp parse_text(%{} = text) do
+    with {:ok, updated} <- unix_string(text["update_time"], :microsecond) do
+      {:ok, %Text{text: text["text"], id: text["id"], update_time: updated}}
+    end
+  end
+
+  defp parse_viewer_meta(%{} = v),
+    do: %ViewerMeta{
+      mute: enum(v["mute"], @mutes),
+      role: enum(v["role"], @roles)
+    }
+
+  defp parse_viewer_meta(_), do: nil
+
+  # types/user.go:63 `ProfilePictureInfo`: `hash` is []byte, so base64 in JSON.
+  defp parse_picture(%{} = p) do
+    %PictureInfo{
+      url: p["url"],
+      id: p["id"],
+      type: p["type"],
+      direct_path: p["direct_path"],
+      hash: decode_base64(p["hash"])
+    }
+  end
+
+  defp parse_picture(_), do: nil
+
+  defp parse_message(%Node{} = node) do
+    base = %Message{
+      server_id: to_int(Node.attr(node, "server_id")),
+      id: Node.attr(node, "id"),
+      type: Node.attr(node, "type"),
+      timestamp: unix_time(to_int(Node.attr(node, "t")))
+    }
+
+    Enum.reduce(Node.children(node), base, &message_child/2)
+  end
+
+  defp message_child(%Node{tag: "plaintext", content: bytes}, msg) when is_binary(bytes),
+    do: %{msg | message: decode_e2e(bytes)}
+
+  defp message_child(%Node{tag: "views_count"} = n, msg),
+    do: %{msg | views_count: to_int(Node.attr(n, "count")) || 0}
+
+  defp message_child(%Node{tag: "forwards_count"} = n, msg),
+    do: %{msg | forwards_count: to_int(Node.attr(n, "count")) || 0}
+
+  defp message_child(%Node{tag: "reactions"} = n, msg) do
+    counts =
+      Map.new(Node.children(n), fn r ->
+        {Node.attr(r, "code"), to_int(Node.attr(r, "count")) || 0}
+      end)
+
+    %{msg | reaction_counts: counts}
+  end
+
+  defp message_child(_other, msg), do: msg
+
+  # notification.go:391-395: a bad proto is logged and dropped, not fatal.
+  defp decode_e2e(bytes) do
+    WAWebProtobufsE2E.Message.decode(bytes)
+  rescue
+    # arch: Go logs and keeps the counters with `Message = nil`; one bad body is not fatal.
+    e in Protobuf.DecodeError ->
+      Logger.warning("[whatsmeow] failed to unmarshal newsletter message: #{Exception.message(e)}")
+      nil
+  end
+
+  # jsontime UnixString / UnixMicroString: a decimal string, "" or "0" = unset.
+  defp unix_string(nil, _unit), do: {:ok, nil}
+  defp unix_string("", _unit), do: {:ok, nil}
+
+  defp unix_string(s, unit) when is_binary(s) do
+    case Integer.parse(s) do
+      {0, ""} -> {:ok, nil}
+      {n, ""} -> {:ok, DateTime.from_unix!(n, unit)}
+      _ -> {:error, {:bad_time, s}}
+    end
+  end
+
+  defp unix_string(other, _unit), do: {:error, {:bad_time, other}}
+
+  # `subscribers_count,string`: Go requires a quoted integer.
+  defp count_string(nil), do: {:ok, 0}
+  defp count_string(n) when is_integer(n), do: {:ok, n}
+
+  defp count_string(s) when is_binary(s) do
+    case Integer.parse(s) do
+      {n, ""} -> {:ok, n}
+      _ -> {:error, {:bad_subscribers_count, s}}
+    end
+  end
+
+  defp count_string(other), do: {:error, {:bad_subscribers_count, other}}
+
+  # Known values become atoms from a fixed map; anything else stays a lowercased string.
+  defp enum(nil, _known), do: nil
+
+  defp enum(value, known) when is_binary(value) do
+    lower = String.downcase(value)
+    Map.get(known, lower, lower)
+  end
+
+  defp enum(_value, _known), do: nil
+
+  defp unix_time(nil), do: nil
+  defp unix_time(n), do: DateTime.from_unix!(n)
+
+  defp unix(nil), do: nil
+  defp unix(%DateTime{} = dt), do: DateTime.to_unix(dt)
+  defp unix(n) when is_integer(n), do: n
+
+  # user.go:35-50 `stripURLPrefix` / `stripQuery`: the query is cut only after a prefix.
+  defp strip_link(@link_prefix <> rest) do
+    case :binary.match(rest, "?") do
+      {idx, _} when idx > 0 -> binary_part(rest, 0, idx)
+      _ -> rest
+    end
+  end
+
+  defp strip_link(key), do: key
+
+  defp append_present(list, _key, nil), do: list
+  defp append_present(list, _key, ""), do: list
+  defp append_present(list, key, value), do: list ++ [{key, value}]
+
+  defp encode_picture(nil), do: nil
+  defp encode_picture(""), do: nil
+  defp encode_picture(bytes) when is_binary(bytes), do: Base.encode64(bytes)
+
+  defp put_nonzero(attrs, _key, nil), do: attrs
+  defp put_nonzero(attrs, _key, 0), do: attrs
+  defp put_nonzero(attrs, key, value), do: Map.put(attrs, key, to_string(value))
+
+  defp decode_base64(nil), do: nil
+
+  defp decode_base64(b64) when is_binary(b64) do
+    case Base.decode64(b64) do
+      {:ok, bin} -> bin
+      :error -> nil
+    end
+  end
+
+  defp to_int(n) when is_integer(n), do: n
+
+  defp to_int(s) when is_binary(s) do
+    case Integer.parse(s) do
+      {n, ""} -> n
+      _ -> nil
+    end
+  end
+
+  defp to_int(_), do: nil
+
+  defp server_jid, do: JID.new("", JID.default_user_server())
 
   # --- Helpers ---------------------------------------------------------------
 
