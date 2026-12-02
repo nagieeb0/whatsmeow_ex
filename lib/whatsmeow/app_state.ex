@@ -54,7 +54,7 @@ defmodule Whatsmeow.AppState do
         # Go's `EmitAppStateEventsOnFullSync` (default off): a first snapshot replays every
         # contact and chat setting, thousands of events nobody asked for.
         emit =
-          if full? and not Application.get_env(:whatsmeow_ex, :app_state_events_on_full_sync, false),
+          if full? and not Application.get_env(:whatsmeow_ex, :app_state_events_on_full_sync),
             do: [],
             else: muts
 
