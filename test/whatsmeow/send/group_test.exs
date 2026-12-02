@@ -4,6 +4,7 @@ defmodule Whatsmeow.Send.GroupTest do
   alias Whatsmeow.Binary.Node
   alias Whatsmeow.Send.Group
   alias Whatsmeow.Signal.GroupDecrypt
+  alias Whatsmeow.Signal.GroupDecrypt
   alias Whatsmeow.Signal.GroupSession
   alias Whatsmeow.Signal.SenderKeyWire
   alias Whatsmeow.Types.JID
