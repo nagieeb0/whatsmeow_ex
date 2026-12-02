@@ -108,7 +108,7 @@ defmodule Whatsmeow.Signal.GroupDecryptTest do
       # Flip one bit inside the trailing 64-byte signature. The proto still
       # decodes, but XEdDSA.verify must reject.
       sig_offset = byte_size(envelope) - 64
-      <<head::binary-size(sig_offset), first_sig_byte, rest::binary>> = envelope
+      <<head::binary-size(^sig_offset), first_sig_byte, rest::binary>> = envelope
       tampered = head <> <<Bitwise.bxor(first_sig_byte, 0x01)>> <> rest
 
       assert {:error, :bad_signature} = GroupDecrypt.decrypt_envelope(tampered, receiver)

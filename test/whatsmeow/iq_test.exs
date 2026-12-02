@@ -43,7 +43,7 @@ defmodule Whatsmeow.IQTest do
   end
 
   describe "build_set_passive/2 — post-login bootstrap" do
-    test "active=true → <iq xmlns=\"passive\" type=\"set\"><active/></iq>" do
+    test ~s(active=true → <iq xmlns="passive" type="set"><active/></iq>) do
       iq = IQ.build_set_passive(false)
       assert %Node{tag: "iq", attrs: attrs, content: [%Node{tag: "active"}]} = iq
       assert attrs["type"] == "set"
@@ -63,7 +63,7 @@ defmodule Whatsmeow.IQTest do
   end
 
   describe "build_presence/2" do
-    test "<presence type=\"available\" name=\"alice\"/>" do
+    test ~s(<presence type="available" name="alice"/>) do
       p = IQ.build_presence(:available, "alice")
       assert %Node{tag: "presence", attrs: %{"type" => "available", "name" => "alice"}} = p
     end

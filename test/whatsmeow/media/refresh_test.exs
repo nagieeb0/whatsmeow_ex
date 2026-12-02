@@ -44,7 +44,7 @@ defmodule Whatsmeow.Media.RefreshTest do
       assert {:ok, conn} = Refresh.parse(iq)
       assert conn.auth == "AUTH123"
       assert conn.ttl == 3600
-      assert conn.auth_ttl == 21600
+      assert conn.auth_ttl == 21_600
       assert conn.max_buckets == 12
       assert conn.hosts == ["mmg.whatsapp.net", "media-fra3-1.cdn.whatsapp.net"]
       assert %DateTime{} = conn.fetched_at

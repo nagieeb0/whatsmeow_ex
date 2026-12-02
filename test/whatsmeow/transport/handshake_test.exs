@@ -124,7 +124,7 @@ defmodule Whatsmeow.Transport.HandshakeTest do
     defp handle_client_frame(%{phase: :await_client_hello} = state, framed) do
       # Client sent: WA header(4) || Frame(ClientHello)
       header_size = byte_size(Constants.wa_conn_header())
-      <<header::binary-size(header_size), rest::binary>> = framed
+      <<header::binary-size(^header_size), rest::binary>> = framed
       ^header = Constants.wa_conn_header()
 
       {[hello_bin | _], _} = Frame.read_frames(rest)
