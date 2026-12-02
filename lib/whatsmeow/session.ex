@@ -73,6 +73,7 @@ defmodule Whatsmeow.Session do
 
   require Logger
 
+  alias Whatsmeow.AppState
   alias Whatsmeow.Binary
   alias Whatsmeow.ConnectionEvents
   alias Whatsmeow.Crypto.Curve25519
@@ -999,6 +1000,12 @@ defmodule Whatsmeow.Session do
         send(server, :go_active)
       end)
 
+    # A device paired before app-state keys were kept has none, and Go only syncs when a key
+    # share or a `server_sync` arrives. Syncing each never-synced collection once finds the key
+    # ids, asks the phone for them, and its key share restarts the sync. Cheap after the first time.
+    :ok =
+      AppState.run_in_background(device_id, AppState.Sync.patch_names(), only_if_not_synced?: true)
+
     {:noreply, state}
   end
 
@@ -1468,6 +1475,7 @@ defmodule Whatsmeow.Session do
         _ = maybe_persist_lid_map(node)
         _ = maybe_persist_privacy_token(state, node)
         _ = maybe_top_up_prekeys(state, node)
+        _ = maybe_sync_app_state(state, node)
         state
       end
 
@@ -1701,6 +1709,7 @@ defmodule Whatsmeow.Session do
             # not silently break history sync.
             _ = maybe_start_history_sync(state, typed_msg, info)
             _ = maybe_store_message_secret(state, typed_msg, info)
+            _ = maybe_store_app_state_keys(state, typed_msg, info)
 
             # The receive pipeline runs before anything is broadcast, so a step
             # that halts means no subscriber ever learns the message existed.
@@ -1995,6 +2004,51 @@ defmodule Whatsmeow.Session do
        do: notif
 
   defp history_sync_notification(_), do: nil
+
+  # --- App-state keys -------------------------------------------------------
+
+  # The phone shares the keys app state is encrypted with as an `appStateSyncKeyShare`,
+  # right after pairing and whenever we ask. They were dropped before, so no linked device of
+  # ours could read or write archive / pin / mute. Only our own phone may send them (Go gates
+  # protocol messages on `IsFromMe`). Then sync every collection, as Go's
+  # `handleAppStateSyncKeyShare` does.
+  defp maybe_store_app_state_keys(state, %{raw: raw}, info) do
+    with true <- info.is_from_me?,
+         %WAWebProtobufsE2E.Message{
+           protocolMessage: %WAWebProtobufsE2E.ProtocolMessage{
+             appStateSyncKeyShare: %WAWebProtobufsE2E.AppStateSyncKeyShare{} = share
+           }
+         } <- raw,
+         our_jid when is_binary(our_jid) <- own_jid_string(state) do
+      n = AppState.store_key_share(our_jid, share)
+      Logger.info("[whatsmeow] #{state.device_id}: stored #{n} new app-state key(s)")
+      AppState.run_in_background(state.device_id, AppState.Sync.patch_names())
+    end
+
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  # `<notification type="server_sync">` names the collections another device changed.
+  # Go's `handleAppStateNotification` (`notification.go:72`) fetches each one.
+  defp maybe_sync_app_state(state, %Binary.Node{attrs: %{"type" => "server_sync"}} = node) do
+    names =
+      node
+      |> Whatsmeow.Notification.from_node()
+      |> Enum.flat_map(fn
+        %Whatsmeow.Notification.ServerSync{collections: cs} -> Enum.map(cs, &elem(&1, 0))
+        _ -> []
+      end)
+      |> Enum.filter(&(&1 in AppState.Sync.patch_names()))
+
+    if names != [], do: AppState.run_in_background(state.device_id, names)
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  defp maybe_sync_app_state(_state, _node), do: :ok
 
   # --- Message secrets ------------------------------------------------------
 

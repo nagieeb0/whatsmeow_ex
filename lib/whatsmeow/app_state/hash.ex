@@ -20,7 +20,7 @@ defmodule Whatsmeow.AppState.Hash do
     HMAC-SHA512(value_mac_key, op_byte || key_id || ciphertext ||
                                u64_be(len(key_id) + 1))[0..32]
 
-  where `op_byte = op + 1` (SET=2, REMOVE=3) following the upstream wire
+  where `op_byte = op + 1` (SET=0+1, REMOVE=1+1), as Go's `generateContentMAC` does
   encoding.
   """
 
@@ -120,7 +120,7 @@ defmodule Whatsmeow.AppState.Hash do
   def content_mac(op, data, key_id, key)
       when op in [:set, :remove] and is_binary(data) and is_binary(key_id) and
              is_binary(key) and byte_size(key) == 32 do
-    op_byte = if op == :set, do: 2, else: 3
+    op_byte = if op == :set, do: 1, else: 2
     key_len = byte_size(key_id) + 1
 
     :crypto.mac(:hmac, :sha512, key, [

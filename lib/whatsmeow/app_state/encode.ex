@@ -111,4 +111,55 @@ defmodule Whatsmeow.AppState.Encode do
       patch_mac: patch_mac
     }
   end
+
+  @doc "Build `SyncdPatch` proto bytes for action mutations, as Go's `EncodePatch`; returns `{bytes, new_state}`."
+  @spec build_syncd_patch(
+          [%{index: [String.t()], version: integer(), value: struct()}],
+          Keys.expanded(),
+          binary(),
+          Hash.t(),
+          String.t(),
+          integer(),
+          (binary(), non_neg_integer() -> binary() | nil)
+        ) :: {binary(), Hash.t()}
+  def build_syncd_patch(mutations, keys, key_id, %Hash{} = state, name, ts_ms, prev_set_value_mac) do
+    inputs =
+      Enum.map(mutations, fn %{index: index, version: version, value: value} ->
+        index_json = Jason.encode!(index)
+
+        content =
+          %WAWebProtobufSyncAction.SyncActionData{
+            index: index_json,
+            value: %{value | timestamp: ts_ms},
+            padding: <<>>,
+            version: version
+          }
+          |> WAWebProtobufSyncAction.SyncActionData.encode()
+          |> IO.iodata_to_binary()
+
+        %{index_json: index_json, content: content, operation: :set}
+      end)
+
+    out = encode_patch(inputs, keys, key_id, state, name, prev_set_value_mac)
+
+    patch = %WAServerSync.SyncdPatch{
+      snapshotMAC: out.snapshot_mac,
+      keyID: %WAServerSync.KeyId{ID: key_id},
+      mutations: Enum.map(out.mutations, &syncd_mutation/1),
+      patchMAC: out.patch_mac
+    }
+
+    {patch |> WAServerSync.SyncdPatch.encode() |> IO.iodata_to_binary(), out.state}
+  end
+
+  defp syncd_mutation(m) do
+    %WAServerSync.SyncdMutation{
+      operation: if(m.operation == :remove, do: :REMOVE, else: :SET),
+      record: %WAServerSync.SyncdRecord{
+        index: %WAServerSync.SyncdIndex{blob: m.index_mac},
+        value: %WAServerSync.SyncdValue{blob: m.value_blob},
+        keyID: %WAServerSync.KeyId{ID: m.key_id}
+      }
+    }
+  end
 end
