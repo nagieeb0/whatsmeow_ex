@@ -134,15 +134,18 @@ defmodule Whatsmeow.Send.Group do
     # repeating a message key, not merely losing an update. Persisting up front
     # means a failed wire write costs one skipped iteration, which every group
     # member's ratchet already knows how to absorb.
-    {body_envelope, gs2} =
+    # The SKDM is the chain BEFORE this message (Go creates it first, `send.go:790-808`): built from
+    # the advanced chain, it seeded every receiver one step past the text it came with, which they
+    # then dropped as a duplicate. Live: our group messages reached the other number with no body.
+    {body_envelope, before} =
       Lock.with_sender_key(device.jid, group_id_str, sender_id, fn ->
         {:ok, gs} = load_or_new_group_session(device.jid, group_id_str, sender_id, sender_key_id)
-        {envelope, advanced} = GroupDecrypt.encrypt_envelope(gs, body_plaintext)
+        {envelope, advanced, for_skdm} = seal(gs, body_plaintext)
         _ = persist_group_session(device.jid, group_id_str, sender_id, advanced)
-        {envelope, advanced}
+        {envelope, for_skdm}
       end)
 
-    skdm_plaintext = build_skdm_plaintext(group_id_str, gs2)
+    skdm_plaintext = build_skdm_plaintext(group_id_str, before)
 
     hide = hide_attrs(msg_type, message)
 
@@ -177,6 +180,14 @@ defmodule Whatsmeow.Send.Group do
   end
 
   # --- SKDM plaintext (the WaE2E.Message wrapping the wire SKDM bytes) -------
+
+  @doc false
+  # The skmsg, the chain to store, and the chain the SKDM must describe: the one BEFORE encrypting.
+  @spec seal(GroupSession.t(), binary()) :: {binary(), GroupSession.t(), GroupSession.t()}
+  def seal(%GroupSession{} = gs, plaintext) do
+    {envelope, advanced} = GroupDecrypt.encrypt_envelope(gs, plaintext)
+    {envelope, advanced, gs}
+  end
 
   defp build_skdm_plaintext(group_id_str, %GroupSession{} = gs) do
     wire_skdm = SenderKeyWire.encode_sender_key_distribution_message(skdm_proto(gs))

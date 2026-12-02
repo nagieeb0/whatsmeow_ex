@@ -214,4 +214,20 @@ defmodule Whatsmeow.Send.GroupTest do
                ["132680784040127@lid", "184142562087139:69@lid"]
     end
   end
+
+  # Live: receivers seeded from our SKDM dropped the text it came with as a duplicate.
+  describe "seal/2" do
+    test "a receiver seeded from the SKDM chain decrypts the text sent with it, on a fresh and a used chain" do
+      gs0 = GroupSession.new(5)
+      {_first, gs1, _} = Group.seal(gs0, "earlier")
+
+      for gs <- [gs0, gs1] do
+        {envelope, _advanced, for_skdm} = Group.seal(gs, "hello group")
+        {:ok, receiver} = GroupSession.from_distribution(GroupSession.to_distribution(for_skdm))
+
+        assert {:ok, "hello group", _} =
+                 Whatsmeow.Signal.GroupDecrypt.decrypt_envelope(envelope, receiver)
+      end
+    end
+  end
 end
