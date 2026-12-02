@@ -243,6 +243,16 @@ defmodule Whatsmeow.Types.Events do
     @type t :: %__MODULE__{device_id: String.t(), reason: term(), notification: struct() | nil}
   end
 
+  defmodule MediaRetry do
+    @moduledoc """
+    The phone answered a `Whatsmeow.Media.Retry.request/5`: decrypt `notification` with the
+    message's media key (`Media.Retry.decrypt/2`) to get the re-uploaded `directPath`.
+    """
+    defstruct [:device_id, :notification]
+
+    @type t :: %__MODULE__{device_id: String.t(), notification: struct()}
+  end
+
   defmodule AppStateMutation do
     @moduledoc """
     One app-state change made on another device (or echoed back from ours): mute, pin, archive,

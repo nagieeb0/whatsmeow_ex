@@ -41,16 +41,10 @@ defmodule Whatsmeow.MessageInfo do
           is_from_me?: boolean()
         }
 
-  @doc """
-  Build a `%MessageInfo{}` from an inbound `<message>` node.
-
-  Returns `{:error, :missing_id | :missing_from | :bad_jid}` if the
-  required attributes are absent or unparsable. Group / individual is
-  inferred from `from.server == "g.us"`; `is_from_me?` is set when
-  `from.user == own_jid.user` (caller passes `own_jid` so this is
-  decoupled from session state).
-  """
-  @spec from_node(Node.t(), JID.t() | nil) :: {:ok, t()} | {:error, atom()}
+  # Group / individual from `from.server == "g.us"`; `is_from_me?` when the sender's user is
+  # `own_jid` or `own_lid` (passed in, so this stays independent of session state).
+  @doc "Build a `%MessageInfo{}` from an inbound `<message>`; `{:error, :missing_id | :missing_from | :bad_jid}`."
+  @spec from_node(Node.t(), JID.t() | nil, JID.t() | nil) :: {:ok, t()} | {:error, atom()}
   def from_node(node, own_jid \\ nil, own_lid \\ nil)
 
   def from_node(%Node{tag: "message"} = node, own_jid, own_lid) do
@@ -100,6 +94,34 @@ defmodule Whatsmeow.MessageInfo do
   end
 
   def from_node(%Node{}, _own_jid, _own_lid), do: {:error, :not_a_message_node}
+
+  # Go's `ParseWebMessage` (`message.go`) for the info half. `from` is the chat, as on the live
+  # path for anything not sent by us; for our own messages `is_from_me?` says so.
+  @doc "Build a `%MessageInfo{}` from a `WebMessageInfo` (history sync, placeholder resend)."
+  @spec from_web_message(WAWebProtobufsWeb.WebMessageInfo.t()) :: {:ok, t()} | {:error, atom()}
+  def from_web_message(%WAWebProtobufsWeb.WebMessageInfo{key: %WACommon.MessageKey{} = key} = wmi) do
+    with id when is_binary(id) and id != "" <- key."ID",
+         {:ok, chat} <- JID.parse(key.remoteJID || "") do
+      participant =
+        case JID.parse(key.participant || wmi.participant || "") do
+          {:ok, %JID{user: u} = p} when u != "" -> p
+          _ -> nil
+        end
+
+      {:ok,
+       %__MODULE__{
+         id: id,
+         from: chat,
+         timestamp: DateTime.from_unix!(wmi.messageTimestamp || 0),
+         participant: participant,
+         push_name: wmi.pushName,
+         is_group?: chat.server == JID.group_server(),
+         is_from_me?: key.fromMe == true
+       }}
+    else
+      _ -> {:error, :bad_web_message}
+    end
+  end
 
   defp ours?(%JID{user: user}, %JID{user: user}) when is_binary(user) and user != "", do: true
   defp ours?(_sender, _ours), do: false

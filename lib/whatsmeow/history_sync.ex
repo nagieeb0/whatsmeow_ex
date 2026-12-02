@@ -43,6 +43,40 @@ defmodule Whatsmeow.HistorySync do
   alias Whatsmeow.Media
   alias Whatsmeow.Types.JID
 
+  # Go's `BuildHistorySyncRequest` (`send.go:588`). `oldest` is the oldest message we hold in the
+  # chat: `%{chat: JID, id: String, from_me?: bool, timestamp: unix seconds}` (Go's field says
+  # "MS" but carries seconds). The phone answers with an ON_DEMAND `%Events.HistorySync{}`.
+  @doc "The peer message asking our phone for `count` messages older than `oldest` in its chat."
+  @spec build_on_demand_request(map(), pos_integer()) :: WAWebProtobufsE2E.Message.t()
+  def build_on_demand_request(
+        %{chat: %JID{} = chat, id: id, from_me?: from_me?, timestamp: ts},
+        count
+      )
+      when is_binary(id) and is_integer(ts) and is_integer(count) and count > 0 do
+    %WAWebProtobufsE2E.Message{
+      protocolMessage: %WAWebProtobufsE2E.ProtocolMessage{
+        type: :PEER_DATA_OPERATION_REQUEST_MESSAGE,
+        peerDataOperationRequestMessage: %WAWebProtobufsE2E.PeerDataOperationRequestMessage{
+          peerDataOperationRequestType: :HISTORY_SYNC_ON_DEMAND,
+          historySyncOnDemandRequest:
+            %WAWebProtobufsE2E.PeerDataOperationRequestMessage.HistorySyncOnDemandRequest{
+              chatJID: JID.to_string(chat),
+              oldestMsgID: id,
+              oldestMsgFromMe: from_me?,
+              onDemandMsgCount: count,
+              oldestMsgTimestampMS: ts
+            }
+        }
+      }
+    }
+  end
+
+  @doc "Ask our phone for older messages in a chat (on-demand backfill); see `build_on_demand_request/2`."
+  @spec request_older(pid() | String.t(), map(), pos_integer()) ::
+          {:ok, String.t()} | {:error, term()}
+  def request_older(session, oldest, count \\ 50),
+    do: Whatsmeow.Send.send_peer_message(session, build_on_demand_request(oldest, count))
+
   @type sync :: WAWebProtobufsHistorySync.HistorySync.t()
 
   @doc """

@@ -79,8 +79,10 @@ defmodule Whatsmeow.Session do
   alias Whatsmeow.Crypto.Curve25519
   alias Whatsmeow.IQ
   alias Whatsmeow.Login
+  alias Whatsmeow.MessageInfo
   alias Whatsmeow.Pair
   alias Whatsmeow.PairCode
+  alias Whatsmeow.Signal.MessageBuilder
   alias Whatsmeow.Store.Schemas.Device
   alias Whatsmeow.Transport.{Frame, Handshake, NoiseHandshake, NoiseSocket}
   alias Whatsmeow.Types.Events
@@ -1476,6 +1478,7 @@ defmodule Whatsmeow.Session do
         _ = maybe_persist_privacy_token(state, node)
         _ = maybe_top_up_prekeys(state, node)
         _ = maybe_sync_app_state(state, node)
+        _ = maybe_broadcast_media_retry(state, node)
         state
       end
 
@@ -1568,7 +1571,7 @@ defmodule Whatsmeow.Session do
       %{device_id: state.device_id, from: Binary.Node.attr(msg, "from")}
     )
 
-    case Whatsmeow.MessageInfo.from_node(msg, own_jid, own_lid(state.device)) do
+    case MessageInfo.from_node(msg, own_jid, own_lid(state.device)) do
       {:ok, info} ->
         # The server volunteers the sender's other address on some stanzas and
         # not others. Recording it the moment it appears is what makes the
@@ -1588,11 +1591,14 @@ defmodule Whatsmeow.Session do
             # that want the same privacy semantics as WhatsApp's
             # "Read receipts: off" setting can disable it without
             # affecting delivery confirmations.
-            delivery = Whatsmeow.Receipt.build_delivery_receipt(msg)
+            delivery = Whatsmeow.Receipt.build_delivery_receipt(msg, from_me?: info.is_from_me?)
             {:ok, state2} = do_send_node(state, delivery) |> ok_or_keep(state)
 
+            # Never "read" our own messages: Go sends no read receipt for them, and one for a
+            # message our phone sent tells the server we read what we wrote.
             state3 =
-              if Application.get_env(:whatsmeow_ex, :send_read_receipts, true) do
+              if Application.get_env(:whatsmeow_ex, :send_read_receipts, true) and
+                   not info.is_from_me? do
                 read = Whatsmeow.Receipt.build_read_receipt(msg)
                 {:ok, s} = do_send_node(state2, read) |> ok_or_keep(state2)
                 s
@@ -1700,7 +1706,7 @@ defmodule Whatsmeow.Session do
   defp try_decrypt_and_broadcast(state, %Binary.Node{} = msg, info) do
     case Whatsmeow.Signal.Decrypt.decrypt_message_node(msg, state.device, info) do
       {:ok, %{plaintext: plain}} ->
-        case Whatsmeow.Signal.MessageBuilder.from_plaintext(plain, info) do
+        case MessageBuilder.from_plaintext(plain, info) do
           {:ok, typed_msg, attachments} ->
             # Protocol bookkeeping runs BEFORE the pipeline and regardless of it.
             # A recv plugin decides what the *consumer* sees; it has no business
@@ -1710,6 +1716,7 @@ defmodule Whatsmeow.Session do
             _ = maybe_start_history_sync(state, typed_msg, info)
             _ = maybe_store_message_secret(state, typed_msg, info)
             _ = maybe_store_app_state_keys(state, typed_msg, info)
+            _ = maybe_deliver_placeholder_resends(state, typed_msg, info)
 
             # The receive pipeline runs before anything is broadcast, so a step
             # that halts means no subscriber ever learns the message existed.
@@ -2050,6 +2057,70 @@ defmodule Whatsmeow.Session do
 
   defp maybe_sync_app_state(_state, _node), do: :ok
 
+  # --- Placeholder resend ---------------------------------------------------
+
+  # We ask our phone to resend messages we could not decrypt (`request_message_from_phone/2`);
+  # its answer is a `peerDataOperationRequestResponseMessage` carrying each one as a
+  # `WebMessageInfo`. That answer was dropped, so the requests recovered nothing. Delivered now as
+  # an ordinary `%Events.Message{}`. Only our primary phone (device 0) may answer: Go's
+  # `handleProtocolMessage` (`message.go:921-933`) + `handlePlaceholderResendResponse`.
+  defp maybe_deliver_placeholder_resends(state, %{raw: raw}, info) do
+    with true <- info.is_from_me? and primary_device?(info),
+         %WAWebProtobufsE2E.Message{
+           protocolMessage: %{
+             peerDataOperationRequestResponseMessage: %{
+               peerDataOperationRequestType: :PLACEHOLDER_MESSAGE_RESEND,
+               peerDataOperationResult: results
+             }
+           }
+         } <- raw do
+      Enum.each(results || [], &deliver_resent(state, &1))
+    end
+
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  defp primary_device?(info) do
+    case info.participant || info.from do
+      %Whatsmeow.Types.JID{device: d} -> d in [0, nil]
+      _ -> false
+    end
+  end
+
+  defp deliver_resent(state, %{placeholderMessageResendResponse: %{webMessageInfoBytes: bytes}})
+       when is_binary(bytes) do
+    with %WAWebProtobufsWeb.WebMessageInfo{message: %WAWebProtobufsE2E.Message{} = m} = wmi <-
+           WAWebProtobufsWeb.WebMessageInfo.decode(bytes),
+         {:ok, info} <- MessageInfo.from_web_message(wmi),
+         plain = m |> WAWebProtobufsE2E.Message.encode() |> IO.iodata_to_binary(),
+         {:ok, typed, attachments} <- MessageBuilder.from_plaintext(plain, info) do
+      broadcast_decrypted(state, typed, info, attachments, plain)
+    end
+  end
+
+  defp deliver_resent(_state, _result), do: :ok
+
+  # `<notification type="mediaretry">`: the phone's answer to `Media.Retry.request/5`. The host
+  # holds the media key, so it gets the parsed notification and calls `Media.Retry.decrypt/2`.
+  defp maybe_broadcast_media_retry(state, %Binary.Node{attrs: %{"type" => "mediaretry"}} = node) do
+    case Whatsmeow.Media.Retry.parse_notification(node) do
+      {:ok, notif} ->
+        Whatsmeow.Notifications.broadcast(state.device_id, %Events.MediaRetry{
+          device_id: state.device_id,
+          notification: notif
+        })
+
+      _ ->
+        :ok
+    end
+  rescue
+    _ -> :ok
+  end
+
+  defp maybe_broadcast_media_retry(_state, _node), do: :ok
+
   # --- Message secrets ------------------------------------------------------
 
   defp maybe_store_message_secret(state, %{raw: raw}, info) do
@@ -2128,7 +2199,7 @@ defmodule Whatsmeow.Session do
 
   # `LIDMap.put/2` validates which side is which, so this only has to decide
   # that there are two addresses to pair at all.
-  defp learn_sender_alt(%Whatsmeow.MessageInfo{sender_alt: %Whatsmeow.Types.JID{} = alt} = info) do
+  defp learn_sender_alt(%MessageInfo{sender_alt: %Whatsmeow.Types.JID{} = alt} = info) do
     sender = if info.is_group?, do: info.participant, else: info.from
 
     case {sender, alt} do
@@ -2148,10 +2219,12 @@ defmodule Whatsmeow.Session do
   # `Task.start` so a slow IQ round-trip doesn't stall the receive
   # loop. Errors are intentionally swallowed — at worst the retry
   # receipt still works.
-  defp request_message_from_phone(state, %Whatsmeow.MessageInfo{} = info) do
+  defp request_message_from_phone(state, %MessageInfo{} = info) do
     server = self()
     chat = info.from
-    sender = info.from
+    # In a group the key must name the member who sent it, not the group (Go passes
+    # `info.Sender`); `info.from` alone asked the phone for a message the group never sent.
+    sender = info.participant || info.from
     msg_id = info.id
 
     Task.Supervisor.start_child(Whatsmeow.Media.TaskSup, fn ->
