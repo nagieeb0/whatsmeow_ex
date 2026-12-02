@@ -35,26 +35,6 @@ defmodule Whatsmeow.ProfileTest do
     end
   end
 
-  # newsletter.go:197-236
-  describe "parse_mex_result/1" do
-    test "data, graphql errors, argo, missing result" do
-      ok = Node.new("iq", %{"type" => "result"}, [Node.new("result", %{}, ~s({"data":{"x":1}}))])
-      assert {:ok, %{"x" => 1}} = Profile.parse_mex_result(ok)
-
-      bad =
-        Node.new("iq", %{}, [
-          Node.new("result", %{}, ~s({"data":null,"errors":[{"message":"nope"}]}))
-        ])
-
-      assert {:error, {:graphql, [%{"message" => "nope"}]}} = Profile.parse_mex_result(bad)
-
-      argo = Node.new("iq", %{}, [Node.new("result", %{"format" => "argo"}, <<1, 2>>)])
-      assert {:error, :argo_unsupported} = Profile.parse_mex_result(argo)
-
-      assert {:error, {:missing_node, "result"}} = Profile.parse_mex_result(Node.new("iq", %{}, []))
-    end
-  end
-
   # user.go:549 GetProfilePictureInfo
   describe "build_get_picture_info_iq/2" do
     test "default: w:profile:picture with target, full image" do

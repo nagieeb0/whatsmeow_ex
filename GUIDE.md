@@ -1149,7 +1149,7 @@ Audited 2026-12-02 against every `wacli` (Go whatsmeow) command. Status: ✅ cal
 | `groups refresh` (joined list) | `Group.get_joined_groups/2` | ✅ |
 | `groups announce-only` / `locked` | `Group.set_group_announce/4` · `Group.set_group_locked/4` | ✅ (not yet exercised live) |
 | `groups requests` (list / approve / reject) | `Group.get_group_request_participants/3` · `Group.update_group_request_participants/5` (`:approve` / `:reject`) | ✅ (not yet exercised live) |
-| `channels list/info/join/leave` | `Newsletter`: live-updates, reactions, mark-viewed; no MEX query | ❌ |
+| `channels list/info/join/leave` | `Newsletter.get_subscribed/2` · `get_info/3` · `get_info_with_invite/3` · `follow/3` · `unfollow/3` · `toggle_mute/4` · `create/3` (`w:mex` via `Mex.query/4`) · `get_messages/3` · `get_message_updates/3` · live-updates, reactions, mark-viewed | ✅ (not yet exercised live; no live-update notification handler) |
 | `history backfill` (on demand) | `HistorySync.request_older/3` (Go `BuildHistorySyncRequest`); the phone answers with an ON_DEMAND `%Events.HistorySync{}` | ✅ (not yet exercised live) |
 | undecryptable message recovery | placeholder resend asked of the phone (group sender fixed) and its answer now delivered as `%Events.Message{}` | ✅ (not yet exercised live) |
 | initial history sync | `HistorySync.download` + `store_side_effects`, wired in `Session` | ✅ |
