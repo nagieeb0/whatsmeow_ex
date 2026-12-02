@@ -3064,8 +3064,16 @@ defmodule Whatsmeow.Session do
   # queue is settled. A race that resolves differently on a warm reconnect than
   # on a container booting under deploy load is exactly the shape of a fault
   # that only appears after a deploy — which is what this one does.
+  #
+  # `config :whatsmeow_ex, presence_on_connect: :unavailable` announces the pushname without
+  # going online: an online linked device makes WhatsApp stop notifying the phone, so a bot
+  # beside a person's own phone must stay unavailable (wacli's "quiet" presence mode).
   defp announce_presence(%__MODULE__{status: :authenticated} = state) do
-    send_node_or_log(state, IQ.build_presence(:available, push_name(state.device)), "presence")
+    presence = Application.get_env(:whatsmeow_ex, :presence_on_connect, :available)
+
+    if presence in [:available, :unavailable],
+      do: send_node_or_log(state, IQ.build_presence(presence, push_name(state.device)), "presence"),
+      else: state
   end
 
   defp announce_presence(state), do: state
