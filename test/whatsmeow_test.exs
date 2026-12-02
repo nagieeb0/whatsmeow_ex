@@ -15,6 +15,14 @@ defmodule WhatsmeowTest do
       Phoenix.PubSub.broadcast(Whatsmeow.PubSub, Whatsmeow.topic_for(device_id), :ping)
       assert_receive :ping, 200
     end
+
+    test "receives what the session actually broadcasts (Notifications)" do
+      device_id = "test-device-#{System.unique_integer([:positive])}"
+      {:ok, _ref} = Whatsmeow.subscribe(device_id)
+      event = %Whatsmeow.Types.Events.LoggedIn{device_id: device_id}
+      :ok = Whatsmeow.Notifications.broadcast(device_id, event)
+      assert_receive {:whatsmeow, ^event}, 200
+    end
   end
 
   describe "session lifecycle" do
