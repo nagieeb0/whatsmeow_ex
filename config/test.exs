@@ -14,3 +14,6 @@ config :whatsmeow_ex, Whatsmeow.Repo,
   pool_size: System.schedulers_online() * 2
 
 config :logger, level: :warning
+
+# A stream:error 500 / failure 405 would otherwise scrape web.whatsapp.com mid-suite.
+config :whatsmeow_ex, refresh_version_on_outdated?: false

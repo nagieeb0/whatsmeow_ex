@@ -2888,7 +2888,15 @@ defmodule Whatsmeow.Session do
   # The connect recovers anyway on the next attempt, so this costs one wasted
   # handshake per deploy rather than an outage — which is exactly why it would
   # have gone on being invisible.
+  # Off in config/test.exs, like the Refresher: session tests send 500s, and a real scrape of
+  # web.whatsapp.com landing mid-suite overwrote the pin `WAVersionTest` asserts on (CI flake).
   defp trigger_wa_version_refresh_async(device_id, cause) do
+    if Application.get_env(:whatsmeow_ex, :refresh_version_on_outdated?, true),
+      do: start_version_refresh(device_id, cause),
+      else: :ok
+  end
+
+  defp start_version_refresh(device_id, cause) do
     before = Whatsmeow.WAVersion.cached()
 
     Task.Supervisor.start_child(Whatsmeow.Media.TaskSup, fn ->
