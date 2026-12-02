@@ -331,6 +331,9 @@ defmodule Whatsmeow.Signal.Decrypt do
   end
 
   defp group_chat_jid(%MessageInfo{is_group?: true, from: %JID{} = chat}), do: chat
+  # A status (`status@broadcast`) is sender-key encrypted like a group, keyed by the broadcast
+  # chat; refusing it as `:no_chat` lost the text of every status another device posted.
+  defp group_chat_jid(%MessageInfo{from: %JID{server: "broadcast"} = chat}), do: chat
   defp group_chat_jid(_), do: nil
 
   defp group_sender_id(%MessageInfo{participant: %JID{} = p}), do: JID.to_string(p)
