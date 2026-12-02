@@ -32,6 +32,12 @@ Matrix: GUIDE.md §18. Two findings the primitive table above missed:
   synced from snapshot + patches, triggered by `server_sync`; (c) only then `send_patch`. Writes are impossible without
   (a) and (b).
 
+## Progress (2026-12-02)
+All steps merged (PRs #5–#13): audit, quick wins + group send of any payload, app state read/write,
+group admin, profile, history backfill + placeholder resends + media retry, status, channels, plus
+the old bugs found on the way. Remaining: credo/dialyzer cleanup (CI red since before this work),
+then live checks on the user's own numbers through the bridge (see the rules below).
+
 ## Order (value first)
 1. **Re-audit first** (1 h): GUIDE.md §18 and plan.md are partly stale (e.g. `Send.Group.send_text` exists now).
    Produce a true matrix: wacli command → library function → status (done / builder only / missing). Commit it
