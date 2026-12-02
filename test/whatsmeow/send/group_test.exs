@@ -4,7 +4,6 @@ defmodule Whatsmeow.Send.GroupTest do
   alias Whatsmeow.Binary.Node
   alias Whatsmeow.Send.Group
   alias Whatsmeow.Signal.GroupDecrypt
-  alias Whatsmeow.Signal.GroupDecrypt
   alias Whatsmeow.Signal.GroupSession
   alias Whatsmeow.Signal.SenderKeyWire
   alias Whatsmeow.Types.JID
@@ -227,7 +226,7 @@ defmodule Whatsmeow.Send.GroupTest do
         {:ok, receiver} = GroupSession.from_distribution(GroupSession.to_distribution(for_skdm))
 
         assert {:ok, "hello group", _} =
-                 Whatsmeow.Signal.GroupDecrypt.decrypt_envelope(envelope, receiver)
+                 GroupDecrypt.decrypt_envelope(envelope, receiver)
       end
     end
   end
