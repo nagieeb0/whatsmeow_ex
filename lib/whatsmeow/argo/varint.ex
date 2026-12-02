@@ -79,7 +79,9 @@ defmodule Whatsmeow.Argo.Varint do
   @spec signed_decode(binary()) :: {integer(), binary()} | {:error, atom()}
   def signed_decode(bin) when is_binary(bin) do
     case unsigned_decode(bin) do
-      {value, rest} -> {zigzag_decode(value), rest}
+      # `{:error, :unexpected_eof}` is a 2-tuple too: without the guard it reached
+      # `zigzag_decode/1` and raised instead of coming back as the error.
+      {value, rest} when is_integer(value) -> {zigzag_decode(value), rest}
       err -> err
     end
   end

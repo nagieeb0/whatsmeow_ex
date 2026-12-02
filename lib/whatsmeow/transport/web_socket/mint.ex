@@ -123,6 +123,11 @@ defmodule Whatsmeow.Transport.WebSocket.Mint do
     with {:ok, ws, msg} <- Mint.WebSocket.encode(ws, {:binary, data}),
          {:ok, mint_conn} <- Mint.WebSocket.stream_request_body(mint_conn, ref, msg) do
       {:ok, %__MODULE__{c | conn: mint_conn, websocket: ws}}
+    else
+      # Mint puts the conn (or websocket) in the middle of its error. The transport
+      # contract is `{:error, reason}`, and `Session.do_send_node/2` matches only that:
+      # the 3-tuple raised `CaseClauseError` there on any failed send.
+      {:error, _conn_or_ws, reason} -> {:error, reason}
     end
   end
 
@@ -135,7 +140,13 @@ defmodule Whatsmeow.Transport.WebSocket.Mint do
   must be called from that same process — calling it from a spawned Task
   or other process will not see the inbound SSL/TCP messages.
   """
-  @spec recv(conn(), timeout()) :: {:ok, conn(), binary()} | :closed | {:error, term()}
+  # Mint's 4-tuple error is passed through on purpose: `mix whatsmeow.smoke` reads the
+  # frame the server sent just before closing out of its `responses`.
+  @spec recv(conn(), timeout()) ::
+          {:ok, conn(), binary()}
+          | :closed
+          | {:error, term()}
+          | {:error, Mint.HTTP.t(), term(), [Mint.Types.response()]}
   def recv(%__MODULE__{buffer: [frame | rest]} = c, _timeout) do
     {:ok, %__MODULE__{c | buffer: rest}, frame}
   end
