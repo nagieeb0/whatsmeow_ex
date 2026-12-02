@@ -9,6 +9,8 @@ defmodule Whatsmeow.Store do
   Mirrors the surface of `whatsmeow-main/store/store.go`.
   """
 
+  alias Whatsmeow.Crypto.Curve25519
+  alias Whatsmeow.Crypto.XEdDSA
   alias Whatsmeow.Store.Schemas
 
   @type device_id :: String.t()
@@ -17,8 +19,8 @@ defmodule Whatsmeow.Store do
   # --- Device management ---------------------------------------------------
   @callback new_device(keyword()) :: {:ok, Schemas.Device.t()} | {:error, term()}
   @callback get_device(device_id) :: {:ok, Schemas.Device.t()} | {:error, :not_found}
-  @callback get_device_by_client_id(String.t()) ::
-              {:ok, Schemas.Device.t()} | {:error, :not_found}
+  # `{:error, :not_found}` is the expected miss; an adapter may surface other errors too.
+  @callback get_device_by_client_id(String.t()) :: {:ok, Schemas.Device.t()} | {:error, term()}
   @callback list_devices() :: [Schemas.Device.t()]
   @callback delete_device(device_id) :: :ok | {:error, term()}
 
@@ -36,8 +38,10 @@ defmodule Whatsmeow.Store do
   @callback put_identity(device_id, jid, binary()) :: :ok | {:error, term()}
   @callback get_identity(device_id, jid) :: {:ok, binary()} | {:error, :not_found}
 
-  @callback put_session(device_id, jid, binary()) :: :ok | {:error, term()}
-  @callback get_session(device_id, jid) :: {:ok, binary()} | {:error, :not_found}
+  # The session is the adapter's own shape: Postgres keeps an opaque blob, DETS the
+  # `%Whatsmeow.Signal.Session{}` itself. Nothing in lib/ calls these two.
+  @callback put_session(device_id, jid, session :: term()) :: :ok | {:error, term()}
+  @callback get_session(device_id, jid) :: {:ok, session :: term()} | {:error, :not_found}
 
   # --- Pre-keys -------------------------------------------------------------
   @callback put_pre_key(device_id, integer(), binary(), boolean()) :: :ok
@@ -65,8 +69,8 @@ defmodule Whatsmeow.Store do
 
     signed_pre_key_sig =
       Keyword.get_lazy(opts, :signed_pre_key_sig, fn ->
-        spk_pub = Whatsmeow.Crypto.Curve25519.public_for(signed_pre_key)
-        Whatsmeow.Crypto.XEdDSA.sign(identity_key, <<5, spk_pub::binary>>)
+        spk_pub = Curve25519.public_for(signed_pre_key)
+        XEdDSA.sign(identity_key, <<5, spk_pub::binary>>)
       end)
 
     jid =
@@ -96,7 +100,7 @@ defmodule Whatsmeow.Store do
   end
 
   defp fresh_private do
-    {_pub, priv} = Whatsmeow.Crypto.Curve25519.generate_keypair()
+    {_pub, priv} = Curve25519.generate_keypair()
     priv
   end
 
@@ -151,8 +155,7 @@ defmodule Whatsmeow.Store do
   end
 
   @doc "Look up a device by its host-supplied `client_id`."
-  @spec get_device_by_client_id(String.t()) ::
-          {:ok, Schemas.Device.t()} | {:error, :not_found}
+  @spec get_device_by_client_id(String.t()) :: {:ok, Schemas.Device.t()} | {:error, term()}
   def get_device_by_client_id(client_id) when is_binary(client_id),
     do: impl().get_device_by_client_id(client_id)
 end

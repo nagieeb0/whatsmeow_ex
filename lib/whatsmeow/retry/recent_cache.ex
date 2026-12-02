@@ -130,8 +130,11 @@ defmodule Whatsmeow.Retry.RecentCache do
   @spec size() :: non_neg_integer()
   def size do
     ensure_table()
-    :ets.info(@table, :size) - 1
+    without_cursor(:ets.info(@table, :size))
   end
+
+  # `:ets.info/2` is typed `term()`; the guard pins the size to an integer.
+  defp without_cursor(size) when is_integer(size), do: size - 1
 
   @doc "Drop all cached entries. Intended for tests."
   @spec clear() :: :ok

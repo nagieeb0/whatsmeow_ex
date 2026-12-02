@@ -8,7 +8,9 @@ defmodule Whatsmeow.Store.Postgres do
 
   @behaviour Whatsmeow.Store
 
+  alias Ecto.Adapters.SQL
   alias Whatsmeow.Repo
+  alias Whatsmeow.Signal.Address
   alias Whatsmeow.Store.Schemas
 
   # One peer, one session key.
@@ -41,7 +43,7 @@ defmodule Whatsmeow.Store.Postgres do
   # `Whatsmeow.Signal.Store.Adapter`. They canonicalise anyway, through the same
   # module the live path uses, so a future caller cannot reintroduce the split
   # by picking the other direction. An unmapped peer is left exactly as it is.
-  defp canonical(their_id), do: Whatsmeow.Signal.Address.session_key(their_id)
+  defp canonical(their_id), do: Address.session_key(their_id)
 
   @impl true
   def new_device(opts) do
@@ -149,54 +151,7 @@ defmodule Whatsmeow.Store.Postgres do
         # nothing got deleted, or all of it did). The old form issued
         # ~15 separate round-trips and could leave a half-cleaned device
         # on partial failure.
-        jid = device.jid
-
-        Repo.transaction(fn ->
-          for {sql, params} <- [
-                {"DELETE FROM whatsmeow_sessions WHERE our_jid = $1", [jid]},
-                {"DELETE FROM whatsmeow_identity_keys WHERE our_jid = $1", [jid]},
-                {"DELETE FROM whatsmeow_sender_keys WHERE our_jid = $1", [jid]},
-                {"DELETE FROM whatsmeow_app_state_sync_keys WHERE our_jid = $1", [jid]},
-                {"DELETE FROM whatsmeow_app_state_version WHERE our_jid = $1", [jid]},
-                {"DELETE FROM whatsmeow_app_state_mutation_macs WHERE our_jid = $1", [jid]},
-                {"DELETE FROM whatsmeow_message_secrets WHERE our_jid = $1", [jid]},
-                {"DELETE FROM whatsmeow_chat_settings WHERE our_jid = $1", [jid]},
-                {"DELETE FROM whatsmeow_contacts WHERE our_jid = $1", [jid]},
-                {"DELETE FROM whatsmeow_privacy_tokens WHERE our_jid = $1", [jid]},
-                {"DELETE FROM whatsmeow_event_buffer WHERE our_jid = $1", [jid]},
-                {"DELETE FROM whatsmeow_retry_buffer WHERE our_jid = $1", [jid]},
-                {"DELETE FROM whatsmeow_nct_salt WHERE our_jid = $1", [jid]},
-                {"DELETE FROM whatsmeow_pre_keys WHERE jid = $1", [jid]}
-              ] do
-            # Each table is best-effort against an older migration that has
-            # not created it yet.
-            #
-            # **`mode: :savepoint`, and the old comment claimed it without
-            # doing it.** A `try/rescue` catches the Elixir exception, but by
-            # then Postgres has already marked the transaction aborted — so
-            # every statement after the first missing table failed with
-            # `in_failed_sql_transaction` and the whole cascade rolled back.
-            # The per-table tolerance the comment describes never worked.
-            #
-            # A savepoint is what makes one statement's failure local to it.
-            case Ecto.Adapters.SQL.query(Repo, sql, params, mode: :savepoint) do
-              {:ok, _} ->
-                :ok
-
-              # A table an older migration has not created, or a column it does
-              # not have. `:undefined_column` was missing from this list and
-              # cost the function everything it does — see below.
-              {:error, %Postgrex.Error{postgres: %{code: code}}}
-              when code in [:undefined_table, :undefined_column] ->
-                :ok
-
-              {:error, e} ->
-                Repo.rollback({:delete_device, e})
-            end
-          end
-
-          Repo.delete!(device)
-        end)
+        Repo.transaction(fn -> delete_device_rows(device) end)
         |> case do
           {:ok, _} ->
             :ok
@@ -223,6 +178,59 @@ defmodule Whatsmeow.Store.Postgres do
 
       {:error, _} = e ->
         e
+    end
+  end
+
+  # The cascade itself, inside the caller's transaction.
+  defp delete_device_rows(device) do
+    jid = device.jid
+
+    for {sql, params} <- [
+          {"DELETE FROM whatsmeow_sessions WHERE our_jid = $1", [jid]},
+          {"DELETE FROM whatsmeow_identity_keys WHERE our_jid = $1", [jid]},
+          {"DELETE FROM whatsmeow_sender_keys WHERE our_jid = $1", [jid]},
+          {"DELETE FROM whatsmeow_app_state_sync_keys WHERE our_jid = $1", [jid]},
+          {"DELETE FROM whatsmeow_app_state_version WHERE our_jid = $1", [jid]},
+          {"DELETE FROM whatsmeow_app_state_mutation_macs WHERE our_jid = $1", [jid]},
+          {"DELETE FROM whatsmeow_message_secrets WHERE our_jid = $1", [jid]},
+          {"DELETE FROM whatsmeow_chat_settings WHERE our_jid = $1", [jid]},
+          {"DELETE FROM whatsmeow_contacts WHERE our_jid = $1", [jid]},
+          {"DELETE FROM whatsmeow_privacy_tokens WHERE our_jid = $1", [jid]},
+          {"DELETE FROM whatsmeow_event_buffer WHERE our_jid = $1", [jid]},
+          {"DELETE FROM whatsmeow_retry_buffer WHERE our_jid = $1", [jid]},
+          {"DELETE FROM whatsmeow_nct_salt WHERE our_jid = $1", [jid]},
+          {"DELETE FROM whatsmeow_pre_keys WHERE jid = $1", [jid]}
+        ] do
+      delete_owned_rows(sql, params)
+    end
+
+    Repo.delete!(device)
+  end
+
+  # One statement of the `delete_device/1` cascade. Each table is best-effort
+  # against an older migration that has not created it yet.
+  #
+  # **`mode: :savepoint`, and the old comment claimed it without doing it.** A
+  # `try/rescue` catches the Elixir exception, but by then Postgres has already
+  # marked the transaction aborted — so every statement after the first missing
+  # table failed with `in_failed_sql_transaction` and the whole cascade rolled
+  # back. The per-table tolerance the comment describes never worked.
+  #
+  # A savepoint is what makes one statement's failure local to it.
+  defp delete_owned_rows(sql, params) do
+    case SQL.query(Repo, sql, params, mode: :savepoint) do
+      {:ok, _} ->
+        :ok
+
+      # A table an older migration has not created, or a column it does not
+      # have. `:undefined_column` was missing from this list and cost the
+      # function everything it does — see `delete_device/1`.
+      {:error, %Postgrex.Error{postgres: %{code: code}}}
+      when code in [:undefined_table, :undefined_column] ->
+        :ok
+
+      {:error, e} ->
+        Repo.rollback({:delete_device, e})
     end
   end
 

@@ -99,9 +99,9 @@ defmodule Whatsmeow.PresenceTest do
     end
 
     test "integer last attr coerced cleanly" do
-      n = Node.new("presence", %{"from" => "1@s.whatsapp.net", "last" => 12345}, nil)
+      n = Node.new("presence", %{"from" => "1@s.whatsapp.net", "last" => 12_345}, nil)
       assert {:ok, ev} = Presence.from_presence_node(n)
-      assert ev.last_seen == 12345
+      assert ev.last_seen == 12_345
     end
 
     test "returns :unparseable for non-presence nodes" do

@@ -25,7 +25,7 @@ defmodule Whatsmeow.Media.Download do
   """
 
   alias Whatsmeow.Crypto.{AES, HKDF}
-  alias Whatsmeow.Media.{Conn, Finch}
+  alias Whatsmeow.Media.{Conn, Finch, HKDFCache}
 
   @type media_type ::
           :image | :video | :audio | :document | :sticker | :voice | :history | :app_state
@@ -221,10 +221,10 @@ defmodule Whatsmeow.Media.Download do
   defp info_for(:app_state), do: "WhatsApp App State Keys"
 
   defp cached_or_derive(media_key, info) do
-    case Whatsmeow.Media.HKDFCache.get(media_key, info) do
+    case HKDFCache.get(media_key, info) do
       nil ->
         bytes = HKDF.derive(media_key, <<0::256>>, info, 112)
-        _ = Whatsmeow.Media.HKDFCache.put(media_key, info, bytes)
+        _ = HKDFCache.put(media_key, info, bytes)
         bytes
 
       bytes ->

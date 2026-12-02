@@ -24,6 +24,12 @@ defmodule Whatsmeow.ArgoTest do
       assert Varint.zigzag_decode(Varint.zigzag_encode(-2_147_483_648)) == -2_147_483_648
     end
 
+    test "truncated input comes back as an error instead of raising" do
+      assert Varint.signed_decode(<<>>) == {:error, :unexpected_eof}
+      assert Varint.signed_decode(<<0x80>>) == {:error, :unexpected_eof}
+      assert Argo.decode(<<>>) == {:error, :unexpected_eof}
+    end
+
     property "signed varint round-trips" do
       check all(n <- integer(-1_000_000_000..1_000_000_000)) do
         {decoded, ""} = Varint.signed_decode(Varint.signed_encode(n))

@@ -48,13 +48,15 @@ defmodule Whatsmeow.Send.Group do
 
   alias Whatsmeow.Binary.Node
   alias Whatsmeow.Group, as: GroupIQ
+  alias Whatsmeow.Retry.RecentCache
   alias Whatsmeow.Send
   alias Whatsmeow.Session
-  alias Whatsmeow.Signal.Lock
   alias Whatsmeow.Signal.GroupDecrypt
   alias Whatsmeow.Signal.GroupSession
+  alias Whatsmeow.Signal.Lock
   alias Whatsmeow.Signal.SenderKeyWire
   alias Whatsmeow.Signal.SenderKeyWire.SenderKeyDistributionMessage, as: WireSKDM
+  alias Whatsmeow.Signal.Store.Adapter
   alias Whatsmeow.Store.Schemas.Device
   alias Whatsmeow.Types.JID
   alias Whatsmeow.User
@@ -165,7 +167,7 @@ defmodule Whatsmeow.Send.Group do
         :ok ->
           # Both the sender key and the per-device 1:1 sessions are already
           # stored, each inside the lock it was encrypted under.
-          _ = Whatsmeow.Retry.RecentCache.put(group_id_str, msg_id, body_plaintext, msg_type)
+          _ = RecentCache.put(group_id_str, msg_id, body_plaintext, msg_type)
           {:ok, msg_id}
 
         {:error, reason} ->
@@ -403,7 +405,7 @@ defmodule Whatsmeow.Send.Group do
   # --- Persistence -----------------------------------------------------------
 
   defp load_or_new_group_session(our_jid, group_id_str, sender_id, sender_key_id) do
-    case Whatsmeow.Signal.Store.Adapter.load_sender_key(our_jid, group_id_str, sender_id) do
+    case Adapter.load_sender_key(our_jid, group_id_str, sender_id) do
       {:ok, %GroupSession{signing_priv: priv} = gs}
       when is_binary(priv) and byte_size(priv) == 32 ->
         {:ok, gs}
@@ -416,7 +418,7 @@ defmodule Whatsmeow.Send.Group do
   end
 
   defp persist_group_session(our_jid, group_id_str, sender_id, %GroupSession{} = gs),
-    do: Whatsmeow.Signal.Store.Adapter.save_sender_key(our_jid, group_id_str, sender_id, gs)
+    do: Adapter.save_sender_key(our_jid, group_id_str, sender_id, gs)
 
   # --- Helpers ---------------------------------------------------------------
 

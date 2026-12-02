@@ -165,7 +165,7 @@ defmodule Whatsmeow.Types.Events do
     @moduledoc "Delivery / read receipt for an outbound message."
     defstruct [:device_id, :type, :message_ids, :from, :participant, :timestamp]
 
-    @type kind :: :delivery | :read | :played | :server_error | :inactive | :sender
+    @type kind :: :delivery | :read | :played | :server_error | :inactive | :sender | :retry
     @type t :: %__MODULE__{
             device_id: String.t(),
             type: kind,

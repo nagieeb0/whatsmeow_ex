@@ -73,7 +73,8 @@ defmodule Whatsmeow.Store.LidMergeMigrationTest do
   defp migrate! do
     # `apply/3`, not a direct call: the migration is an `.exs` loaded at
     # runtime in `setup_all`, so a compile-time reference warns that the module
-    # does not exist yet.
+    # does not exist yet. So the Apply check is off for this one line.
+    # credo:disable-for-next-line Credo.Check.Refactor.Apply
     apply(@migration, :fold!, [Repo])
   end
 

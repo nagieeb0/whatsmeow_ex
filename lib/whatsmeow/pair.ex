@@ -32,6 +32,7 @@ defmodule Whatsmeow.Pair do
   require Logger
 
   alias Whatsmeow.Binary.Node
+  alias Whatsmeow.ClientPayload.Persona
   alias Whatsmeow.Crypto.{Curve25519, XEdDSA}
   alias Whatsmeow.Store.Schemas.Device
   alias Whatsmeow.Types.Events
@@ -57,7 +58,7 @@ defmodule Whatsmeow.Pair do
             device: Whatsmeow.Store.Schemas.Device.t(),
             ack_iq: Whatsmeow.Binary.Node.t(),
             req_id: String.t(),
-            jid: String.t(),
+            jid: String.t() | nil,
             lid: String.t() | nil,
             business_name: String.t(),
             platform: String.t()
@@ -148,13 +149,13 @@ defmodule Whatsmeow.Pair do
            step(:extract_device_identity_bytes, fn -> extract_device_identity_bytes(ps) end),
          {:ok, container} <-
            step(:decode_signed_id_hmac, fn -> decode_signed_id_hmac(dev_id_bytes) end),
-         :ok <- step(:verify_hmac, fn -> verify_hmac(container, device.adv_key) end),
+         :ok <- check(:verify_hmac, fn -> verify_hmac(container, device.adv_key) end),
          {:ok, signed_id} <-
            step(:decode_signed_id, fn -> decode_signed_id(container.details) end),
          {:ok, dev_id} <-
            step(:decode_device_identity, fn -> decode_device_identity(signed_id.details) end),
          :ok <-
-           step(:verify_account_signature, fn ->
+           check(:verify_account_signature, fn ->
              verify_account_signature(signed_id, device.identity_key, dev_id)
            end),
          {:ok, device_sig} <-
@@ -190,7 +191,7 @@ defmodule Whatsmeow.Pair do
             adv_device_sig: device_sig,
             persona:
               device.persona ||
-                Whatsmeow.ClientPayload.Persona.to_map(Whatsmeow.ClientPayload.Persona.configured())
+                Persona.to_map(Persona.configured())
         }
 
       maybe_broadcast_pair_success(updated, business_name, platform)
@@ -241,29 +242,35 @@ defmodule Whatsmeow.Pair do
 
   # Trace helper: runs `fun`, logs the step name + outcome, and returns
   # the original result unchanged. Adds zero behaviour, only visibility.
+  # `step/2` is for steps that yield `{:ok, value}`, `check/2` for those that yield
+  # `:ok`: one shared helper would type every step as either, and the `with` above
+  # would then look like it can fall out with a bare `:ok`.
   defp step(name, fun) do
     case fun.() do
       {:ok, _} = ok ->
         Logger.debug("[whatsmeow.pair] step ok", step: name)
         ok
 
+      {:error, reason} = err ->
+        log_failed_step(name, reason)
+        err
+    end
+  end
+
+  defp check(name, fun) do
+    case fun.() do
       :ok ->
         Logger.debug("[whatsmeow.pair] step ok", step: name)
         :ok
 
       {:error, reason} = err ->
-        Logger.error("[whatsmeow.pair] step FAILED", step: name, reason: inspect(reason))
+        log_failed_step(name, reason)
         err
-
-      other ->
-        Logger.error("[whatsmeow.pair] step unexpected return",
-          step: name,
-          got: inspect(other)
-        )
-
-        other
     end
   end
+
+  defp log_failed_step(name, reason),
+    do: Logger.error("[whatsmeow.pair] step FAILED", step: name, reason: inspect(reason))
 
   defp get_pair_success(%Node{} = node) do
     case Node.get_child(node, "pair-success") do
@@ -418,7 +425,8 @@ defmodule Whatsmeow.Pair do
   end
 
   defp maybe_broadcast_pair_success(%Device{} = device, business_name, platform) do
-    if Code.ensure_loaded?(Whatsmeow.Config) and function_exported?(Whatsmeow.Config, :pubsub, 0) and
+    if Code.ensure_loaded?(Whatsmeow.Config) and
+         function_exported?(Whatsmeow.Config, :pubsub, 0) and
          function_exported?(Whatsmeow, :topic_for, 1) do
       with pubsub when not is_nil(pubsub) <- safe_apply(Whatsmeow.Config, :pubsub, []),
            topic when is_binary(topic) <- safe_apply(Whatsmeow, :topic_for, [device.jid]),

@@ -217,7 +217,6 @@ defmodule Whatsmeow.PreKeys do
   defp from_content(content) when is_binary(content) and byte_size(content) in 1..4,
     do: {:ok, :binary.decode_unsigned(content, :big)}
 
-  defp from_content(content) when is_integer(content) and content >= 0, do: {:ok, content}
   defp from_content(_content), do: {:error, :unreadable_count}
 
   @doc false
@@ -309,7 +308,7 @@ defmodule Whatsmeow.PreKeys do
     )
     |> Whatsmeow.Repo.all()
     |> Enum.map(fn %PreKey{key_id: id, key: priv} ->
-      %{key_id: id, priv: priv, pub: Whatsmeow.Crypto.Curve25519.public_for(priv)}
+      %{key_id: id, priv: priv, pub: Curve25519.public_for(priv)}
     end)
   rescue
     _ -> []

@@ -41,11 +41,9 @@ defmodule Whatsmeow.AppState.Recovery do
   def decompress(data, false) when is_binary(data), do: {:ok, data}
 
   def decompress(data, true) when is_binary(data) do
-    try do
-      {:ok, :zlib.gunzip(data)}
-    rescue
-      e -> {:error, e}
-    end
+    {:ok, :zlib.gunzip(data)}
+  rescue
+    e -> {:error, e}
   end
 
   @doc """

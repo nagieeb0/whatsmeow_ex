@@ -54,7 +54,7 @@ defmodule Whatsmeow.AppState.Hash do
   mutation index `i` so the caller can look only at earlier entries.
   """
   @spec update(t(), [map()], (binary(), non_neg_integer() -> binary() | nil)) ::
-          {:ok, t()} | {:error, term()}
+          {:ok, t(), [{:missing_previous_set_value, binary()}]}
   def update(%__MODULE__{hash: hash} = state, mutations, prev_set_value_mac)
       when is_list(mutations) and is_function(prev_set_value_mac, 2) do
     {added, removed, warnings} =

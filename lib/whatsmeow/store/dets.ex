@@ -42,6 +42,7 @@ defmodule Whatsmeow.Store.DETS do
 
   require Logger
 
+  alias Whatsmeow.Signal.Store.Adapter
   alias Whatsmeow.Store.Schemas
 
   @table :whatsmeow_dets_devices
@@ -81,7 +82,7 @@ defmodule Whatsmeow.Store.DETS do
           {:ok, device}
 
         _ ->
-          find_by(table, fn d -> d.jid == device_id end)
+          find_by(table, :jid, device_id)
       end
     end
   end
@@ -91,7 +92,7 @@ defmodule Whatsmeow.Store.DETS do
   @impl true
   def get_device_by_client_id(client_id) when is_binary(client_id) do
     with {:ok, table} <- open() do
-      find_by(table, fn d -> d.client_id == client_id end)
+      find_by(table, :client_id, client_id)
     end
   end
 
@@ -111,13 +112,8 @@ defmodule Whatsmeow.Store.DETS do
       # Delete by key, and by jid, since either may be what the caller holds.
       :dets.delete(table, device_id)
 
-      # `:dets.foldl/3` is (fun, acc, table) — the table is the *last* argument,
-      # not the first. Piping into it silently produces an ArgumentError.
-      :dets.foldl(
-        fn {k, d}, acc -> if d.jid == device_id, do: [k | acc], else: acc end,
-        [],
-        table
-      )
+      table
+      |> keys_with_jid(device_id)
       |> Enum.each(&:dets.delete(table, &1))
 
       :dets.sync(table)
@@ -135,11 +131,11 @@ defmodule Whatsmeow.Store.DETS do
 
   @impl true
   def put_identity(our_jid, their_id, identity),
-    do: Whatsmeow.Signal.Store.Adapter.save_identity(our_jid, their_id, identity)
+    do: Adapter.save_identity(our_jid, their_id, identity)
 
   @impl true
   def get_identity(our_jid, their_id) do
-    case Whatsmeow.Signal.Store.Adapter.load_identity(our_jid, their_id) do
+    case Adapter.load_identity(our_jid, their_id) do
       nil -> {:error, :not_found}
       pub -> {:ok, pub}
     end
@@ -147,11 +143,11 @@ defmodule Whatsmeow.Store.DETS do
 
   @impl true
   def put_session(our_jid, their_id, session),
-    do: Whatsmeow.Signal.Store.Adapter.save_session(our_jid, their_id, session)
+    do: Adapter.save_session(our_jid, their_id, session)
 
   @impl true
   def get_session(our_jid, their_id) do
-    case Whatsmeow.Signal.Store.Adapter.load_session(our_jid, their_id) do
+    case Adapter.load_session(our_jid, their_id) do
       {:ok, session} -> {:ok, session}
       _ -> {:error, :not_found}
     end
@@ -159,11 +155,11 @@ defmodule Whatsmeow.Store.DETS do
 
   @impl true
   def put_pre_key(our_jid, key_id, key, _uploaded?),
-    do: Whatsmeow.Signal.Store.Adapter.save_prekeys(our_jid, [%{key_id: key_id, priv: key}])
+    do: Adapter.save_prekeys(our_jid, [%{key_id: key_id, priv: key}])
 
   @impl true
   def get_pre_key(our_jid, key_id) do
-    case Whatsmeow.Signal.Store.Adapter.load_prekey(our_jid, key_id) do
+    case Adapter.load_prekey(our_jid, key_id) do
       nil -> {:error, :not_found}
       priv -> {:ok, priv}
     end
@@ -185,9 +181,21 @@ defmodule Whatsmeow.Store.DETS do
   defp device_key(%Schemas.Device{client_id: cid}) when is_binary(cid) and cid != "", do: cid
   defp device_key(%Schemas.Device{jid: jid}), do: jid
 
-  defp find_by(table, fun) do
+  # Every key whose device row carries `jid`.
+  # `:dets.foldl/3` is (fun, acc, table) — the table is the *last* argument,
+  # not the first. Piping into it silently produces an ArgumentError.
+  defp keys_with_jid(table, jid) do
     :dets.foldl(
-      fn {_k, d}, acc -> if acc == nil and fun.(d), do: d, else: acc end,
+      fn {k, d}, acc -> if d.jid == jid, do: [k | acc], else: acc end,
+      [],
+      table
+    )
+  end
+
+  # The first device whose `field` equals `value`.
+  defp find_by(table, field, value) do
+    :dets.foldl(
+      fn {_k, d}, acc -> if acc == nil and Map.get(d, field) == value, do: d, else: acc end,
       nil,
       table
     )

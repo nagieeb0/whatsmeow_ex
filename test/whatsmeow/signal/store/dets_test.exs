@@ -1,9 +1,9 @@
 defmodule Whatsmeow.Signal.Store.DETSTest do
   use ExUnit.Case, async: false
 
+  alias Whatsmeow.Signal.{GroupSession, Session}
   alias Whatsmeow.Signal.Store.Adapter
   alias Whatsmeow.Signal.Store.DETS
-  alias Whatsmeow.Signal.{GroupSession, Session}
 
   setup do
     dir = Path.join(System.tmp_dir!(), "whatsmeow_dets_test_#{System.unique_integer([:positive])}")

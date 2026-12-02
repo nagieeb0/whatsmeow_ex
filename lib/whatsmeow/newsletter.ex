@@ -168,8 +168,12 @@ defmodule Whatsmeow.Newsletter do
   This bumps WhatsApp's per-message view counter; it's distinct from the
   per-device read marker (which is handled by `Whatsmeow.Receipt`).
   """
-  @spec mark_viewed(pid() | String.t(), JID.t() | String.t(), [integer() | String.t()], keyword()) ::
-          :ok | {:error, term()}
+  @spec mark_viewed(
+          pid() | String.t(),
+          JID.t() | String.t(),
+          [integer() | String.t()],
+          keyword()
+        ) :: :ok | {:error, term()}
   def mark_viewed(session, channel_jid, server_ids, opts \\ []) do
     node = build_mark_viewed_node(channel_jid, server_ids, opts)
     Session.send_node(session, node)

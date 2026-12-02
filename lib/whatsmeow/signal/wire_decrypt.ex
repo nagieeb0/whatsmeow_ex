@@ -76,7 +76,7 @@ defmodule Whatsmeow.Signal.WireDecrypt do
       verify_and_decrypt(sess, message_key, mac, mac_input, msg_no_djb, our_id_pub, their_id_pub)
     else
       nil -> {:error, :bad_ratchet_key}
-      err -> err
+      {:error, _} = err -> err
     end
   end
 
@@ -113,7 +113,8 @@ defmodule Whatsmeow.Signal.WireDecrypt do
          their_base_pub when not is_nil(their_base_pub) <-
            Wire.strip_djb_type(pkmsg.baseKey || <<>>),
          inner_envelope when is_binary(inner_envelope) <- pkmsg.message,
-         root_key <- X3DH.responder_agree(id_priv, spk_priv, opk_priv, their_id_pub, their_base_pub),
+         root_key <-
+           X3DH.responder_agree(id_priv, spk_priv, opk_priv, their_id_pub, their_base_pub),
          spk_pub <- Curve25519.public_for(spk_priv),
          our_id_pub <- Curve25519.public_for(id_priv),
          sess <- Session.init_responder(root_key, {spk_pub, spk_priv}),
@@ -122,7 +123,7 @@ defmodule Whatsmeow.Signal.WireDecrypt do
       {:ok, plain, sess, pkmsg}
     else
       nil -> {:error, :missing_prekey}
-      err -> err
+      {:error, _} = err -> err
     end
   end
 
@@ -165,33 +166,34 @@ defmodule Whatsmeow.Signal.WireDecrypt do
     {enc_key, mac_key, iv} = Ratchet.derive_message_keys(message_key)
     expected = Wire.compute_mac(mac_key, their_id_pub, our_id_pub, mac_input)
 
-    if not :crypto.hash_equals(expected, mac) do
-      {:error, :mac_mismatch}
-    else
+    if :crypto.hash_equals(expected, mac) do
       case AES.CBC.decrypt(enc_key, iv, msg.ciphertext) do
-        {:ok, padded} ->
-          case MessagePadding.unpad(padded, 2) do
-            # Any inbound that decrypts successfully on this session proves
-            # the peer has a working session with us — stop wrapping our
-            # outbound as `pkmsg`. Mirrors libsignal-java
-            # `SessionState.clearUnacknowledgedPreKeyMessage`. Higher
-            # layers (e.g. `Whatsmeow.Signal.Decrypt`) persist the
-            # returned session; clearing here means every wire-level
-            # decrypt success is authoritative, regardless of caller.
-            #
-            # `Map.put/3` (not struct-update `%{sess | ...}`) so the
-            # clear is safe against `%Session{}` records persisted
-            # before this field existed — those legacy structs lack the
-            # `:pending_pre_key` key and the `%{m | k: v}` form raises
-            # KeyError, which on the inbound path silently downgrades
-            # every decrypt to `UndecryptableMessage`.
-            {:ok, plain} -> {:ok, plain, Map.put(sess, :pending_pre_key, nil)}
-            {:error, reason} -> {:error, reason}
-          end
-
-        err ->
-          {:error, {:aes, err}}
+        {:ok, padded} -> unpad_and_settle(padded, sess)
+        err -> {:error, {:aes, err}}
       end
+    else
+      {:error, :mac_mismatch}
+    end
+  end
+
+  defp unpad_and_settle(padded, sess) do
+    case MessagePadding.unpad(padded, 2) do
+      # Any inbound that decrypts successfully on this session proves
+      # the peer has a working session with us — stop wrapping our
+      # outbound as `pkmsg`. Mirrors libsignal-java
+      # `SessionState.clearUnacknowledgedPreKeyMessage`. Higher
+      # layers (e.g. `Whatsmeow.Signal.Decrypt`) persist the
+      # returned session; clearing here means every wire-level
+      # decrypt success is authoritative, regardless of caller.
+      #
+      # `Map.put/3` (not struct-update `%{sess | ...}`) so the
+      # clear is safe against `%Session{}` records persisted
+      # before this field existed — those legacy structs lack the
+      # `:pending_pre_key` key and the `%{m | k: v}` form raises
+      # KeyError, which on the inbound path silently downgrades
+      # every decrypt to `UndecryptableMessage`.
+      {:ok, plain} -> {:ok, plain, Map.put(sess, :pending_pre_key, nil)}
+      {:error, reason} -> {:error, reason}
     end
   end
 

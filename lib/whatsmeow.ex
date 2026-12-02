@@ -129,7 +129,7 @@ defmodule Whatsmeow do
   end
 
   @doc false
-  @spec start_supervised_session(keyword()) :: {:ok, pid()} | {:error, term()}
+  @spec start_supervised_session(keyword()) :: {:ok, pid()} | :ignore | {:error, term()}
   def start_supervised_session(opts) do
     client_id = Keyword.fetch!(opts, :client_id)
     session_opts = Keyword.drop(opts, [:client_id, :device])
@@ -161,7 +161,7 @@ defmodule Whatsmeow do
   defp session_key(_), do: nil
 
   @doc "Stop the running session for `device_id` (no-op if not running)."
-  @spec stop_session(String.t() | session) :: :ok
+  @spec stop_session(String.t() | session) :: :ok | {:error, :not_found}
   def stop_session(pid) when is_pid(pid) do
     DynamicSupervisor.terminate_child(Whatsmeow.Sessions.Supervisor, pid)
   end
@@ -189,7 +189,7 @@ defmodule Whatsmeow do
   `"whatsmeow:device:" <> device_id`. Returns `{:ok, reference}` and sends
   typed event structs (`Whatsmeow.Types.Events.*`) to the caller.
   """
-  @spec subscribe(String.t() | binary()) :: {:ok, reference()} | {:error, term()}
+  @spec subscribe(String.t() | binary()) :: {:ok, reference()}
   def subscribe(device_id) when is_binary(device_id) do
     Phoenix.PubSub.subscribe(Whatsmeow.PubSub, topic_for(device_id))
     {:ok, make_ref()}
@@ -203,8 +203,12 @@ defmodule Whatsmeow do
 
   Delegates to `Whatsmeow.Send.send_text/4`; `opts` is passed straight through.
   """
-  @spec send_text(session | String.t(), Whatsmeow.Types.JID.t() | String.t(), String.t(), keyword()) ::
-          {:ok, String.t()} | {:error, term()}
+  @spec send_text(
+          session | String.t(),
+          Whatsmeow.Types.JID.t() | String.t(),
+          String.t(),
+          keyword()
+        ) :: {:ok, String.t()} | {:error, term()}
   defdelegate send_text(session, jid, text, opts \\ []), to: Whatsmeow.Send
 
   @doc """

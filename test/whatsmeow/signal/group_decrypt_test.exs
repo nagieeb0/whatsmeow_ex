@@ -4,6 +4,7 @@ defmodule Whatsmeow.Signal.GroupDecryptTest do
   alias Whatsmeow.Crypto.Curve25519
   alias Whatsmeow.Signal.{GroupDecrypt, GroupSession, SenderKeyWire}
   alias Whatsmeow.Signal.SenderKeyWire.SenderKeyDistributionMessage
+  alias Whatsmeow.Signal.Wire
 
   describe "GroupSession.from_distribution/1" do
     test "seeds receive-side session from a sender's SKDM" do
@@ -35,7 +36,7 @@ defmodule Whatsmeow.Signal.GroupDecryptTest do
                  id: 1,
                  iteration: 0,
                  chainKey: :crypto.strong_rand_bytes(31),
-                 signingKey: Whatsmeow.Signal.Wire.with_djb_type(:crypto.strong_rand_bytes(32))
+                 signingKey: Wire.with_djb_type(:crypto.strong_rand_bytes(32))
                })
     end
   end
@@ -107,7 +108,7 @@ defmodule Whatsmeow.Signal.GroupDecryptTest do
       # Flip one bit inside the trailing 64-byte signature. The proto still
       # decodes, but XEdDSA.verify must reject.
       sig_offset = byte_size(envelope) - 64
-      <<head::binary-size(sig_offset), first_sig_byte, rest::binary>> = envelope
+      <<head::binary-size(^sig_offset), first_sig_byte, rest::binary>> = envelope
       tampered = head <> <<Bitwise.bxor(first_sig_byte, 0x01)>> <> rest
 
       assert {:error, :bad_signature} = GroupDecrypt.decrypt_envelope(tampered, receiver)

@@ -492,24 +492,23 @@ defmodule Whatsmeow.Group do
 
     with {:ok, resp} <- Session.send_iq(session, build_join_via_invite_iq(code, opts), timeout),
          %Node{} = group <- Node.get_child(resp, "group") do
-      case Node.attr(group, "jid") do
-        %JID{} = j ->
-          {:ok, j}
-
-        s when is_binary(s) ->
-          case JID.parse(s) do
-            {:ok, j} -> {:ok, j}
-            _ -> {:error, :bad_group_jid}
-          end
-
-        _ ->
-          {:error, :missing_group_jid}
-      end
+      joined_group_jid(Node.attr(group, "jid"))
     else
       nil -> {:error, :missing_group_node}
       err -> err
     end
   end
+
+  defp joined_group_jid(%JID{} = j), do: {:ok, j}
+
+  defp joined_group_jid(s) when is_binary(s) do
+    case JID.parse(s) do
+      {:ok, j} -> {:ok, j}
+      _ -> {:error, :bad_group_jid}
+    end
+  end
+
+  defp joined_group_jid(_), do: {:error, :missing_group_jid}
 
   @doc "Turn announce-only mode on or off. Mirrors Go's `SetGroupAnnounce`."
   @spec set_group_announce(pid() | String.t(), JID.t() | String.t(), boolean(), keyword()) ::

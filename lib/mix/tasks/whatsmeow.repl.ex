@@ -33,6 +33,7 @@ defmodule Mix.Tasks.Whatsmeow.Repl do
   alias Whatsmeow.Repo
   alias Whatsmeow.Store.Schemas.Device
   alias Whatsmeow.Types.Events
+  alias Whatsmeow.Types.JID
 
   @impl Mix.Task
   def run(argv) do
@@ -130,7 +131,7 @@ defmodule Mix.Tasks.Whatsmeow.Repl do
         receive_loop(device, state)
 
       {:whatsmeow, %Events.Message{info: info, message: msg}} ->
-        from = Whatsmeow.Types.JID.to_string(info.from)
+        from = JID.to_string(info.from)
         body = (msg && Map.get(msg, :body)) || inspect(Map.from_struct(msg || %{}))
 
         IO.puts("[event] Message  from=#{from}  id=#{info.id}  body=#{inspect(body)}")

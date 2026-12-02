@@ -251,14 +251,18 @@ defmodule Whatsmeow.Types.JID do
   def actual_agent(%__MODULE__{agent: a}), do: a
 
   defimpl String.Chars do
-    def to_string(jid), do: Whatsmeow.Types.JID.to_string(jid)
+    alias Whatsmeow.Types.JID
+
+    def to_string(jid), do: JID.to_string(jid)
   end
 
   defimpl Inspect do
     import Inspect.Algebra
 
+    alias Whatsmeow.Types.JID
+
     def inspect(jid, _opts) do
-      concat(["#JID<", Whatsmeow.Types.JID.to_string(jid), ">"])
+      concat(["#JID<", JID.to_string(jid), ">"])
     end
   end
 end

@@ -107,7 +107,11 @@ defmodule WhatsmeowEx.MixProject do
     [
       plt_add_apps: [:ex_unit, :mix],
       plt_file: {:no_warn, "priv/plts/dialyzer.plt"},
-      flags: [:error_handling, :missing_return, :extra_return, :underspecs]
+      # No :underspecs. It flags every spec wider than the current success typing
+      # (`new() :: t()` when the body builds one literal struct, `{:error, term()}` on
+      # a public API): 52 such warnings, none a bug. Erlang marks -Wunderspecs as
+      # meant for Dialyzer developers, not for application code.
+      flags: [:error_handling, :missing_return, :extra_return]
     ]
   end
 

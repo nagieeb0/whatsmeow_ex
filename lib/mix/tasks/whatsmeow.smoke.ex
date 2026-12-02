@@ -51,7 +51,12 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
   alias Whatsmeow.Pair
   alias Whatsmeow.QRChannel
   alias Whatsmeow.Receipt
+  alias Whatsmeow.Signal.Store.Postgres
+  alias Whatsmeow.Signal.Wire
+  alias Whatsmeow.Signal.WireDecrypt
   alias Whatsmeow.Store.Schemas.Device
+  alias Whatsmeow.Store.Schemas.IdentityKey
+  alias Whatsmeow.Types.JID
   alias Whatsmeow.WAVersion
 
   alias Whatsmeow.Transport.{
@@ -89,28 +94,9 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
     load_jid = Keyword.get(opts, :load_jid)
 
     {device, skip_pair?} =
-      if load_jid do
-        case Whatsmeow.Repo.get(Device, load_jid) do
-          nil ->
-            Mix.shell().error("✗ --load-jid #{inspect(load_jid)} not found in Postgres.")
-            Mix.shell().info("Available paired devices:")
-
-            Whatsmeow.Repo.all(Device)
-            |> Enum.each(fn d -> Mix.shell().info("  - #{d.jid}") end)
-
-            System.halt(1)
-
-          %Device{} = d ->
-            Mix.shell().info("== loaded paired device from Postgres ==")
-            Mix.shell().info("jid       = #{d.jid}")
-            Mix.shell().info("lid       = #{d.lid}")
-            Mix.shell().info("biz_name  = #{d.business_name}")
-            Mix.shell().info("")
-            {d, true}
-        end
-      else
-        {ephemeral_device(), false}
-      end
+      if load_jid,
+        do: load_paired_device(load_jid),
+        else: {ephemeral_device(), false}
 
     Mix.shell().info("== whatsmeow_ex live smoke ==")
     Mix.shell().info("device_id     = #{device.jid}")
@@ -209,6 +195,9 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
     end
   end
 
+  defp continue_frames({:continue, state}, rest), do: handle_frames(state, rest)
+  defp continue_frames({:done, _}, _rest), do: :ok
+
   defp handle_frames(state, []) do
     # Read more.
     recv_loop(state)
@@ -223,10 +212,7 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
 
         case unpack_and_decode(plain) do
           {:ok, %Binary.Node{} = node} ->
-            case dispatch_node(state, node) do
-              {:continue, state2} -> handle_frames(state2, rest)
-              {:done, _} -> :ok
-            end
+            state |> dispatch_node(node) |> continue_frames(rest)
 
           {:error, reason} ->
             Mix.shell().error("      ✗ Failed to parse inbound frame: #{inspect(reason)}")
@@ -468,69 +454,69 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
     else
       Mix.shell().info("        raw bytes (#{byte_size(ws_bytes)}): #{Base.encode16(ws_bytes)}")
 
-      # Strip the WS frame header (opcode 0x82 + length).
-      payload =
-        case ws_bytes do
-          <<0x82, len, rest::binary>> when len < 126 ->
-            <<chunk::binary-size(^len), _::binary>> = rest
-            chunk
+      {framed, _} = ws_bytes |> strip_ws_header() |> Frame.read_frames()
 
-          <<0x82, 126, len::big-16, rest::binary>> ->
-            <<chunk::binary-size(^len), _::binary>> = rest
-            chunk
-
-          other ->
-            other
-        end
-
-      {framed, _} = Frame.read_frames(payload)
-
-      Enum.each(framed, fn ciphertext ->
-        case NoiseSocket.decrypt(state.ns, ciphertext) do
-          {:ok, plain, _ns2} ->
-            case unpack_and_decode(plain) do
-              {:ok, %Binary.Node{} = node} ->
-                Mix.shell().info("        decoded: #{inspect(node, limit: 16)}")
-
-                case node do
-                  %Binary.Node{tag: "stream:error"} ->
-                    code = Binary.Node.attr(node, "code")
-
-                    Mix.shell().info("""
-
-                            >>> server said <stream:error code=#{inspect(code)}>
-                            >>> code 515 = "stream replaced" — another session for this
-                            >>>   device is open server-side. Wait 30-60 s and retry.
-                            >>> code 401 = unauthorized (identity / payload rejected)
-                            >>> code 500 = client-outdated (WAVersion drift)
-                            >>> code 503 = rate-limited reconnect — back off and retry
-                    """)
-
-                  %Binary.Node{tag: "failure"} ->
-                    reason = Binary.Node.attr(node, "reason")
-                    code = Binary.Node.attr(node, "code")
-
-                    Mix.shell().info("""
-
-                            >>> server said <failure code=#{inspect(code)} reason=#{inspect(reason)}>
-                            >>> account may have been unlinked from the phone, or the
-                            >>>   ADV signature material got rotated. Re-pair from scratch.
-                    """)
-
-                  _ ->
-                    :ok
-                end
-
-              {:error, why} ->
-                Mix.shell().info("        binary-decode failed: #{inspect(why)}")
-            end
-
-          {:error, :auth_failed} ->
-            Mix.shell().info("        Noise auth_failed — counter or key drift")
-        end
-      end)
+      Enum.each(framed, &report_final_ciphertext(state, &1))
     end
   end
+
+  # Strip the WS frame header (opcode 0x82 + length).
+  defp strip_ws_header(<<0x82, len, rest::binary>>) when len < 126 do
+    <<chunk::binary-size(^len), _::binary>> = rest
+    chunk
+  end
+
+  defp strip_ws_header(<<0x82, 126, len::big-16, rest::binary>>) do
+    <<chunk::binary-size(^len), _::binary>> = rest
+    chunk
+  end
+
+  defp strip_ws_header(other), do: other
+
+  defp report_final_ciphertext(state, ciphertext) do
+    case NoiseSocket.decrypt(state.ns, ciphertext) do
+      {:ok, plain, _ns2} ->
+        case unpack_and_decode(plain) do
+          {:ok, %Binary.Node{} = node} ->
+            Mix.shell().info("        decoded: #{inspect(node, limit: 16)}")
+            explain_final_node(node)
+
+          {:error, why} ->
+            Mix.shell().info("        binary-decode failed: #{inspect(why)}")
+        end
+
+      {:error, :auth_failed} ->
+        Mix.shell().info("        Noise auth_failed — counter or key drift")
+    end
+  end
+
+  defp explain_final_node(%Binary.Node{tag: "stream:error"} = node) do
+    code = Binary.Node.attr(node, "code")
+
+    Mix.shell().info("""
+
+            >>> server said <stream:error code=#{inspect(code)}>
+            >>> code 515 = "stream replaced" — another session for this
+            >>>   device is open server-side. Wait 30-60 s and retry.
+            >>> code 401 = unauthorized (identity / payload rejected)
+            >>> code 500 = client-outdated (WAVersion drift)
+            >>> code 503 = rate-limited reconnect — back off and retry
+    """)
+  end
+
+  defp explain_final_node(%Binary.Node{tag: "failure"} = node) do
+    reason = Binary.Node.attr(node, "reason")
+    code = Binary.Node.attr(node, "code")
+
+    Mix.shell().info("""
+
+            >>> server said <failure code=#{inspect(code)} reason=#{inspect(reason)}>
+            >>> account may have been unlinked from the phone, or the
+            >>>   ADV signature material got rotated. Re-pair from scratch.
+    """)
+  end
+
+  defp explain_final_node(_node), do: :ok
 
   defp handle_login_frames(state, []) do
     await_login_outcome(state)
@@ -544,57 +530,7 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
 
         case unpack_and_decode(plain) do
           {:ok, %Binary.Node{} = node} ->
-            case Login.parse_first_node(node) do
-              {:ok, %Login.Result{lid: lid, server_time_offset: dt}} ->
-                Mix.shell().info("      ✓ <success> — paired device authenticated")
-                Mix.shell().info("        lid                = #{inspect(lid)}")
-                Mix.shell().info("        server_time_offset = #{inspect(dt)} s")
-                Mix.shell().info("")
-
-                Mix.shell().info("[bootstrap] Sending <iq xmlns=\"passive\"><active/></iq> …")
-                state = send_active_iq(state)
-                Mix.shell().info("[bootstrap] Sending <presence type=\"available\"> …")
-                state = send_available_presence(state)
-
-                Mix.shell().info("[bootstrap] Uploading PreKey bundle (initial=812 OPKs) …")
-                state = upload_prekeys(state, initial?: true)
-                Mix.shell().info("")
-
-                Mix.shell().info(
-                  "Holding the connection open — send yourself a WhatsApp " <>
-                    "message from another device and watch for <message> / " <>
-                    "<receipt> / <notification> traffic. Ctrl-C to exit."
-                )
-
-                Mix.shell().info("")
-                listen_for_inbound(state)
-
-              {:error, {:stream_error, code}} ->
-                Mix.shell().error(
-                  "      ✗ <stream:error code=#{inspect(code)}> on relogin — " <>
-                    "almost always ClientPayload/version drift. Retry the smoke " <>
-                    "task; if it persists, capture --dump-raw output."
-                )
-
-                System.halt(1)
-
-              {:error, {:failure, reason, code}} ->
-                Mix.shell().error(
-                  "      ✗ <failure reason=#{inspect(reason)} code=#{inspect(code)}> " <>
-                    "on relogin — device may have been removed remotely or the " <>
-                    "account is locked."
-                )
-
-                System.halt(1)
-
-              {:error, :unexpected_node} ->
-                Mix.shell().info(
-                  "      · Unexpected first post-login node <#{node.tag}> — " <>
-                    "continuing read loop"
-                )
-
-                handle_login_frames(state, rest)
-            end
+            handle_login_node(state, node, rest)
 
           {:error, reason} ->
             Mix.shell().error("      ✗ Failed to parse first post-login frame: #{inspect(reason)}")
@@ -608,6 +544,61 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
         )
 
         System.halt(1)
+    end
+  end
+
+  # The first node after a relogin handshake: <success>, a refusal, or noise to skip.
+  defp handle_login_node(state, node, rest) do
+    case Login.parse_first_node(node) do
+      {:ok, %Login.Result{lid: lid, server_time_offset: dt}} ->
+        Mix.shell().info("      ✓ <success> — paired device authenticated")
+        Mix.shell().info("        lid                = #{inspect(lid)}")
+        Mix.shell().info("        server_time_offset = #{inspect(dt)} s")
+        Mix.shell().info("")
+
+        Mix.shell().info("[bootstrap] Sending <iq xmlns=\"passive\"><active/></iq> …")
+        state = send_active_iq(state)
+        Mix.shell().info("[bootstrap] Sending <presence type=\"available\"> …")
+        state = send_available_presence(state)
+
+        Mix.shell().info("[bootstrap] Uploading PreKey bundle (initial=812 OPKs) …")
+        state = upload_prekeys(state, initial?: true)
+        Mix.shell().info("")
+
+        Mix.shell().info(
+          "Holding the connection open — send yourself a WhatsApp " <>
+            "message from another device and watch for <message> / " <>
+            "<receipt> / <notification> traffic. Ctrl-C to exit."
+        )
+
+        Mix.shell().info("")
+        listen_for_inbound(state)
+
+      {:error, {:stream_error, code}} ->
+        Mix.shell().error(
+          "      ✗ <stream:error code=#{inspect(code)}> on relogin — " <>
+            "almost always ClientPayload/version drift. Retry the smoke " <>
+            "task; if it persists, capture --dump-raw output."
+        )
+
+        System.halt(1)
+
+      {:error, {:failure, reason, code}} ->
+        Mix.shell().error(
+          "      ✗ <failure reason=#{inspect(reason)} code=#{inspect(code)}> " <>
+            "on relogin — device may have been removed remotely or the " <>
+            "account is locked."
+        )
+
+        System.halt(1)
+
+      {:error, :unexpected_node} ->
+        Mix.shell().info(
+          "      · Unexpected first post-login node <#{node.tag}> — " <>
+            "continuing read loop"
+        )
+
+        handle_login_frames(state, rest)
     end
   end
 
@@ -939,6 +930,16 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
     end
   end
 
+  defp print_enc(e) do
+    ct_len = if is_binary(e.content), do: byte_size(e.content), else: 0
+
+    Mix.shell().info(
+      "    enc v=#{inspect(Binary.Node.attr(e, "v"))} " <>
+        "type=#{inspect(Binary.Node.attr(e, "type"))} " <>
+        "ciphertext_bytes=#{ct_len}"
+    )
+  end
+
   defp handle_inbound_node(state, %Binary.Node{tag: "message"} = msg) do
     case MessageInfo.from_node(msg, parse_jid_or_nil(state.device.jid)) do
       {:ok, info} ->
@@ -953,15 +954,7 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
         Mix.shell().info("  timestamp   = #{DateTime.to_iso8601(info.timestamp)}")
         Mix.shell().info("  <enc> count = #{length(enc)}")
 
-        Enum.each(enc, fn e ->
-          ct_len = if is_binary(e.content), do: byte_size(e.content), else: 0
-
-          Mix.shell().info(
-            "    enc v=#{inspect(Binary.Node.attr(e, "v"))} " <>
-              "type=#{inspect(Binary.Node.attr(e, "type"))} " <>
-              "ciphertext_bytes=#{ct_len}"
-          )
-        end)
+        Enum.each(enc, &print_enc/1)
 
         # Try decrypt: pkmsg (first-contact) uses the inline bundle;
         # msg (steady-state) loads the persisted Signal session from
@@ -1053,7 +1046,7 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
   defp parse_jid_or_nil(nil), do: nil
 
   defp parse_jid_or_nil(s) when is_binary(s) do
-    case Whatsmeow.Types.JID.parse(s) do
+    case JID.parse(s) do
       {:ok, j} -> j
       _ -> nil
     end
@@ -1087,9 +1080,9 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
 
   defp decrypt_pkmsg(state, envelope, %MessageInfo{from: their_jid}) do
     %{device: device} = state
-    their_id = Whatsmeow.Types.JID.to_string(their_jid)
+    their_id = JID.to_string(their_jid)
 
-    case Whatsmeow.Signal.WireDecrypt.decrypt_prekey_envelope(
+    case WireDecrypt.decrypt_prekey_envelope(
            envelope,
            device.identity_key,
            device.signed_pre_key,
@@ -1109,7 +1102,7 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
         stash_identity_pub(
           device.jid,
           their_id,
-          Whatsmeow.Signal.Wire.strip_djb_type(pkmsg_struct.identityKey || <<>>)
+          Wire.strip_djb_type(pkmsg_struct.identityKey || <<>>)
         )
 
       {:error, reason} ->
@@ -1121,14 +1114,14 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
 
   defp decrypt_msg(state, envelope, %MessageInfo{from: their_jid}) do
     %{device: device} = state
-    their_id = Whatsmeow.Types.JID.to_string(their_jid)
+    their_id = JID.to_string(their_jid)
 
-    with {:ok, sess} <- Whatsmeow.Signal.Store.Postgres.get(device.jid, their_id),
+    with {:ok, sess} <- Postgres.get(device.jid, their_id),
          their_id_pub when is_binary(their_id_pub) <-
            lookup_their_identity_pub(device.jid, their_id) do
-      our_id_pub = Whatsmeow.Crypto.Curve25519.public_for(device.identity_key)
+      our_id_pub = Curve25519.public_for(device.identity_key)
 
-      case Whatsmeow.Signal.WireDecrypt.decrypt_signal_envelope(
+      case WireDecrypt.decrypt_signal_envelope(
              envelope,
              sess,
              our_id_pub,
@@ -1172,7 +1165,7 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
   end
 
   defp persist_session(our_jid, their_id, session) do
-    case Whatsmeow.Signal.Store.Postgres.put(our_jid, their_id, session) do
+    case Postgres.put(our_jid, their_id, session) do
       :ok ->
         Mix.shell().info("    ✓ Signal session persisted (their_id=#{their_id})")
 
@@ -1186,7 +1179,7 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
 
   defp stash_identity_pub(our_jid, their_id, identity_pub) when byte_size(identity_pub) == 32 do
     %Whatsmeow.Store.Schemas.IdentityKey{}
-    |> Whatsmeow.Store.Schemas.IdentityKey.changeset(%{
+    |> IdentityKey.changeset(%{
       our_jid: our_jid,
       their_id: their_id,
       identity: identity_pub
@@ -1216,6 +1209,8 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
         nil
     end
   rescue
+    # arch: dev-only smoke task; a missing identity row and a DB error both mean
+    # "no override", and the decrypt that follows reports what actually failed.
     _ -> nil
   end
 
@@ -1264,6 +1259,28 @@ defmodule Mix.Tasks.Whatsmeow.Smoke do
   defp redact_proxy(other), do: other
 
   # --- device factory -------------------------------------------------------
+
+  # `--load-jid`: the paired device row, or halt listing the ones there are.
+  defp load_paired_device(load_jid) do
+    case Whatsmeow.Repo.get(Device, load_jid) do
+      nil ->
+        Mix.shell().error("✗ --load-jid #{inspect(load_jid)} not found in Postgres.")
+        Mix.shell().info("Available paired devices:")
+
+        Whatsmeow.Repo.all(Device)
+        |> Enum.each(fn d -> Mix.shell().info("  - #{d.jid}") end)
+
+        System.halt(1)
+
+      %Device{} = d ->
+        Mix.shell().info("== loaded paired device from Postgres ==")
+        Mix.shell().info("jid       = #{d.jid}")
+        Mix.shell().info("lid       = #{d.lid}")
+        Mix.shell().info("biz_name  = #{d.business_name}")
+        Mix.shell().info("")
+        {d, true}
+    end
+  end
 
   defp ephemeral_device do
     {_, noise} = Curve25519.generate_keypair()

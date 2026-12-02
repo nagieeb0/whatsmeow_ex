@@ -60,7 +60,7 @@ defmodule Whatsmeow.Signal.X3DHTest do
       {_, ea_priv} = Curve25519.generate_keypair()
       {_, ea2_priv} = Curve25519.generate_keypair()
       {ib_pub, ib_priv} = Curve25519.generate_keypair()
-      {spkb_pub, spkb_priv} = Curve25519.generate_keypair()
+      {spkb_pub, _spkb_priv} = Curve25519.generate_keypair()
 
       rk_a = X3DH.initiator_agree(ia_priv, ea_priv, ib_pub, spkb_pub, nil)
       rk_a2 = X3DH.initiator_agree(ia_priv, ea2_priv, ib_pub, spkb_pub, nil)

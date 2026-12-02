@@ -168,7 +168,7 @@ defmodule Whatsmeow.Media.Upload do
 
   # Connection-level failures worth trying another host for; HTTP-status and
   # decode errors are deterministic across hosts, so we surface them as-is.
-  defp transient?(%Mint.TransportError{}), do: true
+  # Finch >= 0.23 (the floor in mix.exs) wraps Mint's transport error in its own.
   defp transient?(%Finch.TransportError{}), do: true
   defp transient?({:finch, _}), do: true
   defp transient?(_), do: false
@@ -195,8 +195,8 @@ defmodule Whatsmeow.Media.Upload do
 
   defp mms_type(:image, _), do: "image"
   defp mms_type(:video, _), do: "video"
+  # No `:voice`: `Whatsmeow.Send` uploads a voice note as `:audio` (same keys, same path).
   defp mms_type(:audio, _), do: "audio"
-  defp mms_type(:voice, _), do: "audio"
   defp mms_type(:document, _), do: "document"
   defp mms_type(:sticker, _), do: "image"
 

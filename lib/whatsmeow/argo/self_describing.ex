@@ -52,7 +52,7 @@ defmodule Whatsmeow.Argo.SelfDescribing do
   @spec decode(binary()) :: {:ok, value(), binary()} | {:error, atom()}
   def decode(bin) when is_binary(bin) do
     case Label.read(bin) do
-      {marker, rest} -> decode_marker(marker, rest)
+      {marker, rest} when is_integer(marker) -> decode_marker(marker, rest)
       err -> err
     end
   end
@@ -62,7 +62,7 @@ defmodule Whatsmeow.Argo.SelfDescribing do
   defp decode_marker(@marker_true, rest), do: {:ok, true, rest}
 
   defp decode_marker(@marker_string, bin) do
-    with {len, rest} <- Label.read(bin),
+    with {len, rest} when is_integer(len) <- Label.read(bin),
          {:ok, str} <- take(rest, len) do
       <<value::binary-size(^len), tail::binary>> = str
       {:ok, value, tail}
@@ -70,7 +70,7 @@ defmodule Whatsmeow.Argo.SelfDescribing do
   end
 
   defp decode_marker(@marker_bytes, bin) do
-    with {len, rest} <- Label.read(bin),
+    with {len, rest} when is_integer(len) <- Label.read(bin),
          {:ok, raw} <- take(rest, len) do
       <<value::binary-size(^len), tail::binary>> = raw
       {:ok, value, tail}
@@ -79,7 +79,7 @@ defmodule Whatsmeow.Argo.SelfDescribing do
 
   defp decode_marker(@marker_int, bin) do
     case Label.read(bin) do
-      {value, rest} -> {:ok, value, rest}
+      {value, rest} when is_integer(value) -> {:ok, value, rest}
       err -> err
     end
   end
@@ -118,7 +118,7 @@ defmodule Whatsmeow.Argo.SelfDescribing do
   defp decode_object(rest, 0, acc), do: {:ok, acc, rest}
 
   defp decode_object(bin, remaining, acc) do
-    with {key_len, after_keylen} <- Label.read(bin),
+    with {key_len, after_keylen} when is_integer(key_len) <- Label.read(bin),
          {:ok, with_key} <- take(after_keylen, key_len),
          <<key::binary-size(^key_len), after_key::binary>> = with_key,
          {:ok, value, rest} <- decode(after_key) do

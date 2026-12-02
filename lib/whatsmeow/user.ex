@@ -171,27 +171,25 @@ defmodule Whatsmeow.User do
 
       cached_pairs = Map.new(cached, fn jid -> {JID.to_string(jid), pair_from_cache(jid)} end)
 
-      fetched =
-        case missing do
-          [] ->
-            %{}
-
-          _ ->
-            case get_user_info(session, missing, opts) do
-              {:ok, info} ->
-                Map.new(info, fn {key, %Info{jid: jid, lid: lid}} -> {key, %{lid: lid, pn: jid}} end)
-
-              {:error, _} ->
-                %{}
-            end
-        end
-
-      all = Map.merge(cached_pairs, fetched)
+      all = Map.merge(cached_pairs, fetch_pairs(session, missing, opts))
 
       {:ok,
        Enum.map(parsed, fn jid ->
          Map.get(all, JID.to_string(jid), %{lid: nil, pn: nil})
        end)}
+    end
+  end
+
+  # The cache misses, asked of the server in one usync; a failed query resolves none.
+  defp fetch_pairs(_session, [], _opts), do: %{}
+
+  defp fetch_pairs(session, missing, opts) do
+    case get_user_info(session, missing, opts) do
+      {:ok, info} ->
+        Map.new(info, fn {key, %Info{jid: jid, lid: lid}} -> {key, %{lid: lid, pn: jid}} end)
+
+      {:error, _} ->
+        %{}
     end
   end
 
@@ -241,9 +239,8 @@ defmodule Whatsmeow.User do
 
     with {:ok, user_list} <- build_user_list(jids),
          iq = build_usync_iq(user_list, mode, context, query),
-         {:ok, resp} <- Session.send_iq(session, iq, timeout),
-         {:ok, list_node} <- extract_usync_list(resp) do
-      {:ok, list_node}
+         {:ok, resp} <- Session.send_iq(session, iq, timeout) do
+      extract_usync_list(resp)
     end
   end
 
@@ -267,29 +264,26 @@ defmodule Whatsmeow.User do
         jid ->
           contact_node = Node.get_child(user_node, "contact")
 
-          query =
-            case contact_node && contact_node.content do
-              c when is_binary(c) -> String.replace_suffix(c, suffix, "")
-              _ -> ""
-            end
-
-          is_in? =
-            case contact_node do
-              %Node{attrs: attrs} -> Map.get(attrs, "type") == "in"
-              _ -> false
-            end
-
           [
             %IsOnWhatsAppResponse{
-              query: query,
+              query: contact_query(contact_node, suffix),
               jid: jid,
-              is_in?: is_in?,
+              is_in?: contact_in?(contact_node),
               verified_name: parse_verified_name(Node.get_child(user_node, "business"))
             }
           ]
       end
     end)
   end
+
+  # The number as it was asked, without the legacy `@c.us` suffix.
+  defp contact_query(%Node{content: c}, suffix) when is_binary(c),
+    do: String.replace_suffix(c, suffix, "")
+
+  defp contact_query(_contact_node, _suffix), do: ""
+
+  defp contact_in?(%Node{attrs: attrs}), do: Map.get(attrs, "type") == "in"
+  defp contact_in?(_contact_node), do: false
 
   @doc """
   Parse a `<usync><list>` for GetUserInfo into `%{jid_string => %Info{}}`.
@@ -334,15 +328,7 @@ defmodule Whatsmeow.User do
       %Node{tag: "device-list"} = dl ->
         dl
         |> Node.get_children("device")
-        |> Enum.flat_map(fn device_node ->
-          with {:ok, id} <- coerce_int(Node.attr(device_node, "id")) do
-            is_hosted? = truthy?(Node.attr(device_node, "is_hosted"))
-            server = device_server(base_jid, is_hosted?)
-            [%JID{base_jid | device: id, server: server}]
-          else
-            _ -> []
-          end
-        end)
+        |> Enum.flat_map(&device_jid(base_jid, &1))
 
       _ ->
         []
@@ -350,6 +336,18 @@ defmodule Whatsmeow.User do
   end
 
   def parse_device_list(_jid, %Node{}), do: []
+
+  # One `<device>` → `[jid]`, or `[]` when its id is not a number.
+  defp device_jid(%JID{} = base_jid, device_node) do
+    case coerce_int(Node.attr(device_node, "id")) do
+      {:ok, id} ->
+        is_hosted? = truthy?(Node.attr(device_node, "is_hosted"))
+        [%JID{base_jid | device: id, server: device_server(base_jid, is_hosted?)}]
+
+      _ ->
+        []
+    end
+  end
 
   @doc """
   Pull the verified-name string out of a `<business><verified_name>` node.
@@ -377,25 +375,30 @@ defmodule Whatsmeow.User do
       # rest — a burst of messages to one chat then costs a single USync instead
       # of one per message. Pass `cache: false` to force a round-trip.
       if Keyword.get(opts, :cache, true) do
-        {hits, misses} =
-          Enum.reduce(jids, {[], []}, fn jid, {hits, misses} ->
-            case DeviceCache.get(jid) do
-              {:ok, devices} -> {devices ++ hits, misses}
-              :miss -> {hits, [jid | misses]}
-            end
-          end)
-
-        case Enum.reverse(misses) do
-          [] ->
-            {:ok, hits}
-
-          missing ->
-            with {:ok, fetched} <- fetch_user_devices(session, missing, opts),
-                 do: {:ok, hits ++ fetched}
-        end
+        cached_user_devices(session, jids, opts)
       else
         fetch_user_devices(session, jids, opts)
       end
+    end
+  end
+
+  defp cached_user_devices(session, jids, opts) do
+    {hits, misses} = Enum.reduce(jids, {[], []}, &split_cached/2)
+
+    case Enum.reverse(misses) do
+      [] ->
+        {:ok, hits}
+
+      missing ->
+        with {:ok, fetched} <- fetch_user_devices(session, missing, opts),
+             do: {:ok, hits ++ fetched}
+    end
+  end
+
+  defp split_cached(jid, {hits, misses}) do
+    case DeviceCache.get(jid) do
+      {:ok, devices} -> {devices ++ hits, misses}
+      :miss -> {hits, [jid | misses]}
     end
   end
 
@@ -421,19 +424,22 @@ defmodule Whatsmeow.User do
       devices =
         list
         |> Node.get_children("user")
-        |> Enum.flat_map(fn user_node ->
-          case parse_user_jid(user_node) do
-            nil ->
-              []
-
-            jid ->
-              _ = learn_lid(jid, parse_lid(user_node))
-              parse_device_list(jid, Node.get_child(user_node, "devices"))
-          end
-        end)
+        |> Enum.flat_map(&user_devices/1)
 
       _ = DeviceCache.put_response(jids, devices)
       {:ok, devices}
+    end
+  end
+
+  # One `<user>` of a device-list result → its device JIDs, learning its LID on the way.
+  defp user_devices(user_node) do
+    case parse_user_jid(user_node) do
+      nil ->
+        []
+
+      jid ->
+        _ = learn_lid(jid, parse_lid(user_node))
+        parse_device_list(jid, Node.get_child(user_node, "devices"))
     end
   end
 
@@ -547,25 +553,21 @@ defmodule Whatsmeow.User do
 
   defp parse_lid(user_node) do
     case Node.get_child(user_node, "lid") do
-      %Node{attrs: attrs} ->
-        case Map.get(attrs, "val") do
-          %JID{} = jid ->
-            jid
-
-          bin when is_binary(bin) and bin != "" ->
-            case JID.parse(bin) do
-              {:ok, jid} -> jid
-              _ -> nil
-            end
-
-          _ ->
-            nil
-        end
-
-      _ ->
-        nil
+      %Node{attrs: attrs} -> lid_val(Map.get(attrs, "val"))
+      _ -> nil
     end
   end
+
+  defp lid_val(%JID{} = jid), do: jid
+
+  defp lid_val(bin) when is_binary(bin) and bin != "" do
+    case JID.parse(bin) do
+      {:ok, jid} -> jid
+      _ -> nil
+    end
+  end
+
+  defp lid_val(_val), do: nil
 
   defp text_content(nil), do: nil
   defp text_content(%Node{content: c}) when is_binary(c), do: c
@@ -576,10 +578,9 @@ defmodule Whatsmeow.User do
   defp picture_id(%Node{}), do: nil
 
   defp device_server(%JID{server: server}, true) do
-    cond do
-      server == JID.hidden_user_server() -> JID.hosted_lid_server()
-      true -> JID.hosted_server()
-    end
+    if server == JID.hidden_user_server(),
+      do: JID.hosted_lid_server(),
+      else: JID.hosted_server()
   end
 
   defp device_server(%JID{server: server}, false), do: server

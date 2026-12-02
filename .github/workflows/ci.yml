@@ -65,6 +65,9 @@ jobs:
       - name: Credo
         run: mix credo --strict
 
+      # The service container has an empty database: the tables come from the migrations.
+      - name: Set up database
+        run: mix ecto.setup
       - name: Run tests
         run: mix test --warnings-as-errors
 

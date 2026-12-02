@@ -26,7 +26,7 @@ defmodule Whatsmeow.AppState.Store do
   def put_key(our_jid, key_id, %{data: data, fingerprint: fp, timestamp: ts}) do
     case backend() do
       :dets ->
-        dets(&:dets.insert(&1, {{:key, our_jid, key_id}, {data, fp, ts}}))
+        dets_write(&:dets.insert(&1, {{:key, our_jid, key_id}, {data, fp, ts}}))
 
       :postgres ->
         %{jid: our_jid, key_id: key_id, key_data: data, fingerprint: fp, timestamp: ts}
@@ -127,7 +127,7 @@ defmodule Whatsmeow.AppState.Store do
   def record_patch(our_jid, name, %Hash{version: v, hash: h}, removed, added) do
     case backend() do
       :dets ->
-        dets(&dets_record(&1, our_jid, name, {v, h}, removed, added))
+        dets_write(&dets_record(&1, our_jid, name, {v, h}, removed, added))
 
       :postgres ->
         postgres_apply(our_jid, name, v, h, removed, added)
@@ -202,7 +202,7 @@ defmodule Whatsmeow.AppState.Store do
   def reset(our_jid, name) do
     case backend() do
       :dets ->
-        dets(fn t ->
+        dets_write(fn t ->
           :dets.delete(t, {:version, our_jid, name})
           :dets.match_delete(t, {{:mac, our_jid, name, :_}, :_})
         end)
@@ -231,18 +231,21 @@ defmodule Whatsmeow.AppState.Store do
     end
   end
 
-  # Runs `fun` on the open table; `:ok` for writes, the result for reads, `nil` if it won't open.
+  # Runs a read `fun` on the open table: its result, or `nil` if the table won't open.
   defp dets(fun) do
     case DETS.open_table(@table) do
-      {:ok, t} ->
-        case fun.(t) do
-          :ok -> :dets.sync(t)
-          true -> :dets.sync(t)
-          other -> other
-        end
+      {:ok, t} -> fun.(t)
+      {:error, _} -> nil
+    end
+  end
 
-      {:error, _} ->
-        nil
+  # Runs a write `fun` on the open table and syncs it. A table that won't open is an
+  # `{:error, _}`, not `nil`: every caller matches `:ok | {:error, _}` (the `with` in
+  # `AppState.Patches` raised `WithClauseError` on the old `nil`).
+  defp dets_write(fun) do
+    case DETS.open_table(@table) do
+      {:ok, t} -> with :ok <- fun.(t), do: :dets.sync(t)
+      {:error, _} = err -> err
     end
   end
 end

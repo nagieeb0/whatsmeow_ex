@@ -29,7 +29,8 @@ defmodule Whatsmeow.Crypto.AES.CBCTest do
       # Flip the last byte of the last ciphertext block. CBC propagates the
       # change into the plaintext of that block — so the padding byte will be
       # invalid with high probability.
-      <<head::binary-size(byte_size(ct) - 1), last>> = ct
+      head_size = byte_size(ct) - 1
+      <<head::binary-size(^head_size), last>> = ct
       tampered = head <> <<bxor(last, 0xFF)>>
 
       assert {:error, :bad_padding} = CBC.decrypt(key, iv, tampered)

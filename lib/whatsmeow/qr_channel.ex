@@ -15,6 +15,7 @@ defmodule Whatsmeow.QRChannel do
       <ref>,<base64 noise_pub>,<base64 identity_pub>,<base64 adv_secret>
   """
 
+  alias Whatsmeow.Crypto.Curve25519
   alias Whatsmeow.Store.Schemas.Device
 
   @doc """
@@ -23,8 +24,8 @@ defmodule Whatsmeow.QRChannel do
   @spec build_payload(String.t(), Device.t()) :: String.t()
   def build_payload(ref, %Device{} = device)
       when is_binary(ref) and byte_size(device.noise_key) == 32 do
-    noise_pub = Whatsmeow.Crypto.Curve25519.public_for(device.noise_key)
-    identity_pub = Whatsmeow.Crypto.Curve25519.public_for(device.identity_key)
+    noise_pub = Curve25519.public_for(device.noise_key)
+    identity_pub = Curve25519.public_for(device.identity_key)
 
     Enum.join(
       [

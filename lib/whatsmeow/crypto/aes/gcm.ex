@@ -35,7 +35,8 @@ defmodule Whatsmeow.Crypto.AES.GCM do
       when is_binary(key) and is_binary(iv) and is_binary(plaintext) and is_binary(aad) do
     cipher = cipher_for(key)
 
-    :crypto.crypto_one_time_aead(cipher, key, iv, plaintext, aad, @tag_bytes, true)
+    # Encrypting always yields `{ct, tag}`; the match narrows OTP's encrypt-or-decrypt spec.
+    {_ct, _tag} = :crypto.crypto_one_time_aead(cipher, key, iv, plaintext, aad, @tag_bytes, true)
   end
 
   @doc """

@@ -103,7 +103,7 @@ defmodule Whatsmeow.Signal.WireDecryptTest do
     test "wrong identity key on receiver side fails MAC check" do
       {alice_id_pub, alice_id_priv} = Curve25519.generate_keypair()
       {alice_eph_pub, alice_eph_priv} = Curve25519.generate_keypair()
-      {bob_id_pub, bob_id_priv} = Curve25519.generate_keypair()
+      {bob_id_pub, _bob_id_priv} = Curve25519.generate_keypair()
       {bob_spk_pub, bob_spk_priv} = Curve25519.generate_keypair()
 
       rk = X3DH.initiator_agree(alice_id_priv, alice_eph_priv, bob_id_pub, bob_spk_pub, nil)
@@ -166,7 +166,8 @@ defmodule Whatsmeow.Signal.WireDecryptTest do
       {inner, _} = build_initiator_envelope("hello", alice_sess, alice_id_pub, bob_id_pub)
 
       # Flip a byte in the MAC. (Last 8 bytes of `inner` are the wire MAC.)
-      <<head::binary-size(byte_size(inner) - 1), last>> = inner
+      head_size = byte_size(inner) - 1
+      <<head::binary-size(^head_size), last>> = inner
       tampered_inner = head <> <<Bitwise.bxor(last, 0xFF)>>
 
       pkmsg = %PreKeySignalMessage{

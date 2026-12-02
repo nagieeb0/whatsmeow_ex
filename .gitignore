@@ -21,3 +21,7 @@ erl_crash.dump
 /whatsmeow-main/
 # Ignore package tarball (built via "mix hex.build").
 whatsmeow_ex-*.tar
+
+# Dialyzer PLTs (built locally and cached in CI, never committed).
+/priv/plts/*.plt
+/priv/plts/*.plt.hash

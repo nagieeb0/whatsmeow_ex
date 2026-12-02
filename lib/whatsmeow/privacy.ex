@@ -243,7 +243,7 @@ defmodule Whatsmeow.Privacy do
 
   # --- Public builders (for testing without a live session) -----------------
 
-  @doc "Build the `<iq xmlns=\"privacy\" type=\"get\">` IQ."
+  @doc ~s(Build the `<iq xmlns="privacy" type="get">` IQ.)
   @spec build_get_settings_iq(keyword()) :: Node.t()
   def build_get_settings_iq(opts \\ []) do
     id = Keyword.get(opts, :id) || IQ.generate_id()
@@ -260,7 +260,7 @@ defmodule Whatsmeow.Privacy do
     )
   end
 
-  @doc "Build the `<iq xmlns=\"privacy\" type=\"set\">` IQ for a single toggle."
+  @doc ~s(Build the `<iq xmlns="privacy" type="set">` IQ for a single toggle.)
   @spec build_set_setting_iq(setting_name(), setting_value(), keyword()) :: Node.t()
   def build_set_setting_iq(name, value, opts \\ []) when is_atom(name) and is_atom(value) do
     id = Keyword.get(opts, :id) || IQ.generate_id()
@@ -304,27 +304,24 @@ defmodule Whatsmeow.Privacy do
     jids =
       list_node
       |> Node.children()
-      |> Enum.flat_map(fn child ->
-        case Node.attr(child, "jid") do
-          %JID{} = j ->
-            [j]
-
-          s when is_binary(s) ->
-            case JID.parse(s) do
-              {:ok, j} -> [j]
-              _ -> []
-            end
-
-          _ ->
-            []
-        end
-      end)
+      |> Enum.flat_map(&blocked_jid(Node.attr(&1, "jid")))
 
     %Blocklist{
       dhash: Node.attr(list_node, "dhash"),
       jids: jids
     }
   end
+
+  defp blocked_jid(%JID{} = j), do: [j]
+
+  defp blocked_jid(s) when is_binary(s) do
+    case JID.parse(s) do
+      {:ok, j} -> [j]
+      _ -> []
+    end
+  end
+
+  defp blocked_jid(_), do: []
 
   # --- Setting name/value coercion ------------------------------------------
 

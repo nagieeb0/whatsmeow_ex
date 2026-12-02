@@ -39,6 +39,7 @@ defmodule Whatsmeow.Signal.Decrypt do
     WireDecrypt
   }
 
+  alias Whatsmeow.Signal.Store.Adapter
   alias Whatsmeow.Store.Schemas.Device
   alias Whatsmeow.Types.JID
 
@@ -58,6 +59,7 @@ defmodule Whatsmeow.Signal.Decrypt do
           | :no_group_session
           | :no_chat
           | :no_sender
+          | {:crash, String.t()}
           | WireDecrypt.error()
           | GroupDecrypt.error()
 
@@ -157,11 +159,12 @@ defmodule Whatsmeow.Signal.Decrypt do
   # works for legacy peers, fails (`:mac_mismatch`) for modern peers
   # that always pick an OPK.
   defp lookup_opk_priv(envelope, our_jid) when is_binary(our_jid) do
-    with {:ok, %Wire.PreKeySignalMessage{preKeyId: id}} when is_integer(id) <-
-           Wire.decode_prekey_signal_message(envelope) do
-      Whatsmeow.Signal.Store.Adapter.load_prekey(our_jid, id)
-    else
-      _ -> nil
+    case Wire.decode_prekey_signal_message(envelope) do
+      {:ok, %Wire.PreKeySignalMessage{preKeyId: id}} when is_integer(id) ->
+        Adapter.load_prekey(our_jid, id)
+
+      _ ->
+        nil
     end
   rescue
     _ -> nil
@@ -223,7 +226,7 @@ defmodule Whatsmeow.Signal.Decrypt do
   @spec persist_session(String.t(), String.t(), Whatsmeow.Signal.Session.t()) ::
           :ok | {:error, term()}
   def persist_session(our_jid, their_id, session),
-    do: Whatsmeow.Signal.Store.Adapter.save_session(our_jid, their_id, session)
+    do: Adapter.save_session(our_jid, their_id, session)
 
   # Same write, but it says so when it fails.
   #
@@ -266,13 +269,13 @@ defmodule Whatsmeow.Signal.Decrypt do
 
   def stash_identity_pub(our_jid, their_id, identity_pub)
       when is_binary(identity_pub) and byte_size(identity_pub) == 32,
-      do: Whatsmeow.Signal.Store.Adapter.save_identity(our_jid, their_id, identity_pub)
+      do: Adapter.save_identity(our_jid, their_id, identity_pub)
 
   defp load_session(our_jid, their_id),
-    do: Whatsmeow.Signal.Store.Adapter.load_session(our_jid, their_id)
+    do: Adapter.load_session(our_jid, their_id)
 
   defp load_identity_pub(our_jid, their_id),
-    do: Whatsmeow.Signal.Store.Adapter.load_identity(our_jid, their_id)
+    do: Adapter.load_identity(our_jid, their_id)
 
   # peer_id keys our persistence by the sender's *encryption identity*, not by
   # the address the stanza happened to arrive from. The server volunteers a
@@ -425,8 +428,8 @@ defmodule Whatsmeow.Signal.Decrypt do
   @spec persist_group_session(String.t(), String.t(), String.t(), GroupSession.t()) ::
           :ok | {:error, term()}
   def persist_group_session(our_jid, chat_id, sender_id, %GroupSession{} = gs),
-    do: Whatsmeow.Signal.Store.Adapter.save_sender_key(our_jid, chat_id, sender_id, gs)
+    do: Adapter.save_sender_key(our_jid, chat_id, sender_id, gs)
 
   defp load_group_session(our_jid, chat_id, sender_id),
-    do: Whatsmeow.Signal.Store.Adapter.load_sender_key(our_jid, chat_id, sender_id)
+    do: Adapter.load_sender_key(our_jid, chat_id, sender_id)
 end

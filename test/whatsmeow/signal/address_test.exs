@@ -15,6 +15,7 @@ defmodule Whatsmeow.Signal.AddressTest do
   # flipping that switch for every other test.
   use ExUnit.Case, async: false
 
+  alias Ecto.Adapters.SQL.Sandbox
   alias Whatsmeow.LIDMap
   alias Whatsmeow.Signal.Address
   alias Whatsmeow.Types.JID
@@ -27,7 +28,7 @@ defmodule Whatsmeow.Signal.AddressTest do
     # on a dev box already running the app exhausts Postgres's connection limit
     # and fills the run with connect errors that have nothing to do with the test.
     start_supervised!({Whatsmeow.Repo, pool_size: 2})
-    :ok = Ecto.Adapters.SQL.Sandbox.checkout(Whatsmeow.Repo)
+    :ok = Sandbox.checkout(Whatsmeow.Repo)
     :ok
   end
 

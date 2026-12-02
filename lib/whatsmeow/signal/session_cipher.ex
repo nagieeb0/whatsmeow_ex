@@ -148,13 +148,13 @@ defmodule Whatsmeow.Signal.SessionCipher do
       )
       |> :binary.part(0, 8)
 
-    if not :crypto.hash_equals(expected_mac, ct.mac) do
-      {:error, :mac_mismatch}
-    else
+    if :crypto.hash_equals(expected_mac, ct.mac) do
       case AES.CBC.decrypt(enc_key, iv, ct.body) do
         {:ok, plaintext} -> {:ok, plaintext, advance_session.()}
         err -> err
       end
+    else
+      {:error, :mac_mismatch}
     end
   end
 

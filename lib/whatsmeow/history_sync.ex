@@ -41,6 +41,7 @@ defmodule Whatsmeow.HistorySync do
   require Logger
 
   alias Whatsmeow.Media
+  alias Whatsmeow.MsgSecret.Store
   alias Whatsmeow.Types.JID
 
   # Go's `BuildHistorySyncRequest` (`send.go:588`). `oldest` is the oldest message we hold in the
@@ -187,7 +188,7 @@ defmodule Whatsmeow.HistorySync do
         {chat, secret_sender(wmi, chat, our_jid), id, secret}
       end
 
-    count = Whatsmeow.MsgSecret.Store.put_all(our_jid, entries)
+    count = Store.put_all(our_jid, entries)
     if count > 0, do: Logger.debug("[whatsmeow] history sync: stored #{count} message secrets")
     :ok
   rescue
