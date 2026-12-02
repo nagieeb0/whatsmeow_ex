@@ -3069,7 +3069,7 @@ defmodule Whatsmeow.Session do
       device_id = state.device_id
 
       Task.Supervisor.start_child(Whatsmeow.Media.TaskSup, fn ->
-        Whatsmeow.Send.answer_retry(server, device, device_id, asker, msg_id)
+        Whatsmeow.Send.answer_retry(server, device, device_id, asker, msg_id, retry_meta(receipt))
       end)
     end
 
@@ -3089,6 +3089,11 @@ defmodule Whatsmeow.Session do
   # `participant || from` always picked the empty one: every 1:1 retry was looked up under "" and
   # reported as an unknown message, and nobody who failed to decrypt one of our messages ever got
   # it again.
+  # Go copies `recipient` and the `<retry t count>` values into its reply (`retry.go:212-216`, 380).
+  defp retry_meta(receipt) do
+    Map.merge(Map.get(receipt, :retry) || %{}, %{recipient: Map.get(receipt, :recipient)})
+  end
+
   @doc false
   @spec retry_asker(map()) :: Whatsmeow.Types.JID.t()
   def retry_asker(%{participant: %Whatsmeow.Types.JID{user: u} = p}) when is_binary(u) and u != "",

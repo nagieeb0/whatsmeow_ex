@@ -163,7 +163,7 @@ defmodule Whatsmeow.Types.Events do
 
   defmodule Receipt do
     @moduledoc "Delivery / read receipt for an outbound message."
-    defstruct [:device_id, :type, :message_ids, :from, :participant, :timestamp]
+    defstruct [:device_id, :type, :message_ids, :from, :participant, :recipient, :retry, :timestamp]
 
     @type kind :: :delivery | :read | :played | :server_error | :inactive | :sender | :retry
     @type t :: %__MODULE__{
@@ -176,6 +176,10 @@ defmodule Whatsmeow.Types.Events do
             # the device that asked, so the sender is the one that matters.
             # `nil` in a 1:1 chat, where `from` is already the device.
             participant: JID.t() | nil,
+            # Our own devices' receipts name the chat here.
+            recipient: JID.t() | nil,
+            # On a retry: the `<retry t count>` child, the original message's time and the attempt.
+            retry: %{t: String.t() | nil, count: String.t() | nil} | nil,
             timestamp: DateTime.t()
           }
   end
