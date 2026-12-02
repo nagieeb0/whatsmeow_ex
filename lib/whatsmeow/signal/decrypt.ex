@@ -80,7 +80,20 @@ defmodule Whatsmeow.Signal.Decrypt do
     msg_enc = Enum.find(enc_children, &(Node.attr(&1, "type") == "msg"))
     skmsg = Enum.find(enc_children, &(Node.attr(&1, "type") == "skmsg"))
 
+    # Go decrypts every `<enc>` in order (`message.go` decryptMessages). A sender's first group
+    # message carries its sender key (1:1 `pkmsg`/`msg`) AND the text (`skmsg`); taking only the
+    # first envelope seeded the key and dropped the text, so that message arrived with no body.
+    pairwise = pkmsg || msg_enc
+
     cond do
+      pairwise && is_binary(pairwise.content) && skmsg && is_binary(skmsg.content) ->
+        seeded = decrypt_pairwise(pairwise, device, info)
+
+        case decrypt_skmsg(skmsg.content, device, info) do
+          {:ok, _} = ok -> ok
+          {:error, _} = err -> if match?({:error, _}, seeded), do: seeded, else: err
+        end
+
       pkmsg && is_binary(pkmsg.content) ->
         decrypt_pkmsg(pkmsg.content, device, info)
         |> maybe_seed_sender_key(device, info)
@@ -96,6 +109,12 @@ defmodule Whatsmeow.Signal.Decrypt do
         {:error, :no_enc}
     end
   end
+
+  defp decrypt_pairwise(%Node{attrs: %{"type" => "pkmsg"}, content: c}, device, info),
+    do: c |> decrypt_pkmsg(device, info) |> maybe_seed_sender_key(device, info)
+
+  defp decrypt_pairwise(%Node{content: c}, device, info),
+    do: c |> decrypt_msg(device, info) |> maybe_seed_sender_key(device, info)
 
   # --- pkmsg (first-contact) ----------------------------------------------
 
