@@ -605,9 +605,9 @@ defmodule MyApp.WAGate do
 end
 ```
 
-### 8.4 Sending to groups (text only)
+### 8.4 Sending to groups
 
-`Whatsmeow.Send.Group.send_text(session, group_jid, text, participants: [...])` sends `<enc type="skmsg">` plus the SKDM fanout to every member device. Only text, and the caller supplies the member list (`Group.get_group_info/2`). Media, reactions, polls, edits and revokes to groups are not wired yet — see [§18](#18-whats-still-missing).
+`Whatsmeow.send_message/4`, `send_text/4` and every `Send.send_*` helper take a group JID (`…@g.us`) too: they route to `Whatsmeow.Send.Group.send_message/4`, which looks the members up (`Group.get_group_info/3`, one IQ per send; pass `participants:` to skip it), sends `<enc type="skmsg">` plus the SKDM fanout to every member device, and marks LID-addressed groups `addressing_mode="lid"` as Go does.
 
 ---
 
@@ -1128,13 +1128,14 @@ Audited 2026-12-02 against every `wacli` (Go whatsmeow) command. Status: ✅ cal
 | `send location` / contact (DM) | `Content.location/contact` → `send_message/4` | ✅ (no one-call helper) |
 | `send react` · `messages edit` · `messages revoke` (DM) | `Whatsmeow.send_reaction/edit/revoke` | ✅ |
 | `messages forward` (DM) | `Content.forwarded` → `send_message/4` | ✅ |
-| `send poll` (DM) | `Send.build_poll_creation` → `send_message/4` | 🟡 no `send_poll` |
-| `poll vote` / `poll show` | `Whatsmeow.send_poll_vote` · `MsgSecret.decrypt_poll_vote` | ✅ |
+| `send poll` | `Whatsmeow.send_poll/6` (DM or group; our secret kept for the votes) | ✅ |
+| `poll vote` | `Whatsmeow.send_poll_vote/4` | ✅ |
+| `poll show` (tally votes) | `MsgSecret.decrypt_poll_vote` exists, not wired to an inbound event; `MsgSecret.Store` is Postgres-only, so DETS hosts keep no secrets | 🟡 |
 | `send select` (button / list reply) | type routing in `Send`; no builder | ❌ |
-| **anything to a group** | `Send.Group.send_text/4`, text only, `:participants` passed by hand | 🟡 no media / react / poll / edit / revoke in groups, no member lookup |
+| anything to a group (text, file, react, poll, edit, revoke) | `send_message/4` and every `send_*` route `@g.us` to `Send.Group.send_message/4`: members looked up per send, LID groups get `addressing_mode="lid"` | ✅ (not yet exercised live; no member cache) |
 | `send status` | — (`status@broadcast` send) | ❌ |
 | `presence typing` / `paused` / `subscribe` | `Presence.send_chat_state/3` · `Presence.subscribe/2` | ✅ |
-| `chats mark-read` (receipts) | auto read receipt on every inbound (`:send_read_receipts`); no `mark_read(chat, ids)` | 🟡 |
+| `chats mark-read` (receipts) | `Whatsmeow.mark_read/4` (ids, `sender:` in groups); auto read receipt on inbound unless `:send_read_receipts` is false. The chat-level unread flag is app state | ✅ receipts |
 | `chats archive/unarchive/pin/unpin/mute/unmute/mark-unread` | needs app-state write | ❌ |
 | `messages delete` (for me) · `starred` | needs app-state write | ❌ |
 | `contacts save` · `profile set-name` | needs app-state write | ❌ |
@@ -1145,7 +1146,7 @@ Audited 2026-12-02 against every `wacli` (Go whatsmeow) command. Status: ✅ cal
 | `profile business` | — (`w:biz`) | ❌ |
 | `groups create/info/rename/topic/leave/join/participants` | `Group.*` (add / remove / promote / demote) | ✅ (not yet exercised live) |
 | `groups invite` (link, reset) | `Group.get_invite_link(reset?: true)` | ✅ |
-| `groups refresh` (joined list) | `Group.build_get_joined_groups_iq`, no caller | 🟡 |
+| `groups refresh` (joined list) | `Group.get_joined_groups/2` | ✅ |
 | `groups announce-only` / `locked` | create-time flag only; no set IQ | ❌ |
 | `groups requests` (list / approve / reject) | — | ❌ |
 | `channels list/info/join/leave` | `Newsletter`: live-updates, reactions, mark-viewed; no MEX query | ❌ |

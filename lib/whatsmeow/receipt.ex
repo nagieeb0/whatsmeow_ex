@@ -183,6 +183,38 @@ defmodule Whatsmeow.Receipt do
   end
 
   @doc """
+  Build the `<receipt>` that marks `ids` in `chat` as read (blue ticks), sent by `sender`.
+
+  The first id goes in `id`, the rest in `<list><item id/>`. `sender` is needed in
+  groups (it becomes `participant`, non-AD); `nil` in a 1:1 chat. Opts: `:type`
+  (`"read"` default; `"read-self"` marks it read on our devices only, which Go does
+  when read receipts are off), `:timestamp` (unix seconds, default now).
+  Mirrors Go's `Client.MarkRead` (`receipt.go:202`).
+  """
+  @spec build_mark_read([String.t(), ...], JID.t(), JID.t() | nil, keyword()) :: Node.t()
+  def build_mark_read([first | rest], %JID{} = chat, sender, opts \\ []) do
+    attrs = %{
+      "id" => first,
+      "type" => Keyword.get(opts, :type, "read"),
+      "to" => chat,
+      "t" =>
+        Integer.to_string(Keyword.get_lazy(opts, :timestamp, fn -> System.os_time(:second) end))
+    }
+
+    attrs =
+      if sender && chat.server not in ["s.whatsapp.net", "lid", "msgr"],
+        do: Map.put(attrs, "participant", JID.to_non_ad(sender)),
+        else: attrs
+
+    content =
+      if rest == [],
+        do: nil,
+        else: [Node.new("list", %{}, Enum.map(rest, &Node.new("item", %{"id" => &1}, nil)))]
+
+    Node.new("receipt", attrs, content)
+  end
+
+  @doc """
   Build a delivery `<receipt>` for an inbound `<message>` — what the Go
   client sends after a successful decrypt to confirm receipt.
 

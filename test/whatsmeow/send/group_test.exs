@@ -1,6 +1,7 @@
 defmodule Whatsmeow.Send.GroupTest do
   use ExUnit.Case, async: true
 
+  alias Whatsmeow.Binary.Node
   alias Whatsmeow.Send.Group
   alias Whatsmeow.Signal.GroupSession
   alias Whatsmeow.Types.JID
@@ -45,14 +46,114 @@ defmodule Whatsmeow.Send.GroupTest do
                Group.send_text(:fake_pid, "12345@s.whatsapp.net", "hi", participants: ["1@x"])
     end
 
-    test "rejects when participants opt is missing" do
-      assert {:error, :no_participants} =
-               Group.send_text(:fake_pid, "12345@g.us", "hi")
-    end
-
     test "rejects when participants opt is empty" do
       assert {:error, :no_participants} =
                Group.send_text(:fake_pid, "12345@g.us", "hi", participants: [])
+    end
+  end
+
+  # The node Go's `sendGroup` + `prepareMessageNode` build (send.go:813-823, 1194-1232).
+  describe "build_message_node/1 — Go shape" do
+    setup do
+      {:ok, group} = JID.parse("120363000000000001@g.us")
+
+      to =
+        Node.new("to", %{"jid" => "1@lid"}, [Node.new("enc", %{"v" => "2", "type" => "msg"}, "x")])
+
+      %{group: group, to: to}
+    end
+
+    defp node_for(ctx, message, extra \\ %{}) do
+      Group.build_message_node(
+        Map.merge(
+          %{
+            group: ctx.group,
+            id: "ID1",
+            phash: "2:abc",
+            participants: [ctx.to],
+            skmsg: "sk",
+            message: message
+          },
+          extra
+        )
+      )
+    end
+
+    test "LID group: addressing_mode on the message, participants then skmsg", ctx do
+      node =
+        node_for(ctx, %WAWebProtobufsE2E.Message{conversation: "hi"}, %{addressing_mode: "lid"})
+
+      assert node.tag == "message"
+
+      assert node.attrs == %{
+               "id" => "ID1",
+               "type" => "text",
+               "to" => ctx.group,
+               "phash" => "2:abc",
+               "addressing_mode" => "lid"
+             }
+
+      assert [
+               %Node{tag: "participants"},
+               %Node{tag: "enc", attrs: %{"v" => "2", "type" => "skmsg"} = enc}
+             ] = node.content
+
+      refute Map.has_key?(enc, "mediatype")
+    end
+
+    test "PN group carries no addressing_mode", ctx do
+      refute Map.has_key?(
+               node_for(ctx, %WAWebProtobufsE2E.Message{conversation: "hi"}).attrs,
+               "addressing_mode"
+             )
+    end
+
+    test "image: skmsg names the media type, message stays type=text", ctx do
+      node =
+        node_for(ctx, %WAWebProtobufsE2E.Message{imageMessage: %WAWebProtobufsE2E.ImageMessage{}})
+
+      assert node.attrs["type"] == "text"
+      assert %Node{attrs: %{"mediatype" => "image"}} = List.last(node.content)
+    end
+
+    test "voice note is ptt, gif video is gif", ctx do
+      ptt =
+        node_for(ctx, %WAWebProtobufsE2E.Message{
+          audioMessage: %WAWebProtobufsE2E.AudioMessage{PTT: true}
+        })
+
+      gif =
+        node_for(ctx, %WAWebProtobufsE2E.Message{
+          videoMessage: %WAWebProtobufsE2E.VideoMessage{gifPlayback: true}
+        })
+
+      assert List.last(ptt.content).attrs["mediatype"] == "ptt"
+      assert List.last(gif.content).attrs["mediatype"] == "gif"
+    end
+
+    test "poll: type=poll and <meta polltype=creation> before the skmsg", ctx do
+      poll = Whatsmeow.Send.build_poll_creation("q", ["a", "b"], 1)
+      node = node_for(ctx, poll)
+      assert node.attrs["type"] == "poll"
+
+      assert [
+               %Node{tag: "participants"},
+               %Node{tag: "meta", attrs: %{"polltype" => "creation"}},
+               %Node{tag: "enc"}
+             ] = node.content
+    end
+
+    test "reaction: type=reaction", ctx do
+      {:ok, sender} = JID.parse("1@lid")
+      reaction = Whatsmeow.Send.build_reaction(ctx.group, sender, "MSG", "👍")
+      assert node_for(ctx, reaction).attrs["type"] == "reaction"
+    end
+
+    test "revoke: edit attribute on the message", ctx do
+      {:ok, sender} = JID.parse("1@lid")
+      revoke = Whatsmeow.Send.build_revoke(ctx.group, sender, "MSG")
+      assert node_for(ctx, revoke).attrs["edit"] == Whatsmeow.Send.edit_attribute(revoke)
+      assert node_for(ctx, revoke).attrs["edit"]
     end
   end
 

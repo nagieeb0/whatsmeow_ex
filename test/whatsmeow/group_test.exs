@@ -57,6 +57,26 @@ defmodule Whatsmeow.GroupTest do
     end
   end
 
+  # Go's `GetJoinedGroups` (group.go:538): participating > participants + description.
+  describe "build_get_joined_groups_iq/1" do
+    test "asks for members and descriptions of every group we are in" do
+      iq = Group.build_get_joined_groups_iq(id: "q1")
+      assert %{"xmlns" => "w:g2", "type" => "get"} = iq.attrs
+      assert [%Node{tag: "participating", content: kids}] = iq.content
+      assert Enum.map(kids, & &1.tag) == ["participants", "description"]
+    end
+  end
+
+  describe "parse_group_node/1 addressing_mode" do
+    test "reads the LID addressing mode off the <group>" do
+      node = Node.new("group", %{"id" => "120363000000000001", "addressing_mode" => "lid"}, [])
+      assert %Info{addressing_mode: "lid"} = Group.parse_group_node(node)
+
+      assert %Info{addressing_mode: nil} =
+               Group.parse_group_node(Node.new("group", %{"id" => "1"}, []))
+    end
+  end
+
   describe "build_leave_iq/2" do
     test "<iq><leave><group id=…/></leave></iq>" do
       iq = Group.build_leave_iq(group_jid(), id: "X")

@@ -43,7 +43,8 @@ defmodule Whatsmeow.Group do
       :is_announce?,
       :is_locked?,
       :is_ephemeral?,
-      :disappearing_timer
+      :disappearing_timer,
+      :addressing_mode
     ]
 
     @type t :: %__MODULE__{
@@ -61,7 +62,8 @@ defmodule Whatsmeow.Group do
             is_announce?: boolean(),
             is_locked?: boolean(),
             is_ephemeral?: boolean(),
-            disappearing_timer: integer() | nil
+            disappearing_timer: integer() | nil,
+            addressing_mode: String.t() | nil
           }
   end
 
@@ -239,8 +241,25 @@ defmodule Whatsmeow.Group do
   @spec build_get_joined_groups_iq(keyword()) :: Node.t()
   def build_get_joined_groups_iq(opts \\ []) do
     group_iq(opts, @group_server_jid, "get", [
-      Node.new("participating", %{}, [Node.new("participants", %{}, nil)])
+      Node.new("participating", %{}, [
+        Node.new("participants", %{}, nil),
+        Node.new("description", %{}, nil)
+      ])
     ])
+  end
+
+  @doc "List every group we are in, members included. Mirrors Go's `GetJoinedGroups`."
+  @spec get_joined_groups(pid() | String.t(), keyword()) :: {:ok, [Info.t()]} | {:error, term()}
+  def get_joined_groups(session, opts \\ []) do
+    timeout = Keyword.get(opts, :timeout, @default_timeout)
+
+    with {:ok, resp} <- Session.send_iq(session, build_get_joined_groups_iq(opts), timeout),
+         %Node{} = groups <- Node.get_child(resp, "groups") do
+      {:ok, groups |> Node.get_children("group") |> Enum.map(&parse_group_node/1)}
+    else
+      nil -> {:error, :missing_groups_node}
+      err -> err
+    end
   end
 
   # --- Live wrappers ---------------------------------------------------------
@@ -411,6 +430,7 @@ defmodule Whatsmeow.Group do
       is_announce?: Node.get_child(node, "announcement") != nil,
       is_locked?: Node.get_child(node, "locked") != nil,
       is_ephemeral?: Node.get_child(node, "ephemeral") != nil,
+      addressing_mode: Node.attr(node, "addressing_mode"),
       disappearing_timer:
         case Node.get_child(node, "ephemeral") do
           %Node{} = e -> coerce_int(Node.attr(e, "expiration"))

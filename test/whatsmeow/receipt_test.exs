@@ -3,6 +3,7 @@ defmodule Whatsmeow.ReceiptTest do
 
   alias Whatsmeow.Binary.Node
   alias Whatsmeow.Receipt
+  alias Whatsmeow.Types.JID
 
   defp inbound_msg(extra_attrs \\ %{}) do
     attrs =
@@ -14,6 +15,31 @@ defmodule Whatsmeow.ReceiptTest do
       |> Map.merge(extra_attrs)
 
     Node.new("message", attrs, [])
+  end
+
+  # Go's `MarkRead` (receipt.go:202-243).
+  describe "build_mark_read/4" do
+    test "1:1: one id, no participant, no list" do
+      {:ok, chat} = JID.parse("201000000000@s.whatsapp.net")
+      {:ok, sender} = JID.parse("201000000000:3@s.whatsapp.net")
+      node = Receipt.build_mark_read(["A"], chat, sender, timestamp: 1_700_000_000)
+
+      assert node.tag == "receipt"
+      assert node.attrs == %{"id" => "A", "type" => "read", "to" => chat, "t" => "1700000000"}
+      assert node.content == nil
+    end
+
+    test "group: participant is the non-AD sender, extra ids go in <list><item/>" do
+      {:ok, chat} = JID.parse("120363000000000001@g.us")
+      {:ok, sender} = JID.parse("111:5@lid")
+      node = Receipt.build_mark_read(["A", "B", "C"], chat, sender, type: "read-self")
+
+      assert node.attrs["type"] == "read-self"
+      assert node.attrs["participant"] == JID.to_non_ad(sender)
+      assert [%Node{tag: "list", content: items}] = node.content
+      assert Enum.map(items, & &1.attrs["id"]) == ["B", "C"]
+      assert Enum.all?(items, &(&1.tag == "item"))
+    end
   end
 
   describe "build_retry_receipt/2" do

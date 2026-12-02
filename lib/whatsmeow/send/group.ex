@@ -33,15 +33,11 @@ defmodule Whatsmeow.Send.Group do
 
   ## What this version does NOT do (yet)
 
-  * `<usync>` for participant discovery — caller passes `:participants` as
-    `[String.t() | JID.t()]` (regular user JIDs). Once `Whatsmeow.Group`
-    grows live `GetGroupInfo`, we can derive this from the group node.
-  * LID-mapping resolution (`Store.LIDs.GetManyLIDsForPNs`). We send to the
-    raw PN/AD JID for now.
+  * A group-member cache: every send asks `Whatsmeow.Group.get_group_info/3`
+    for the members (one IQ) unless the caller passes `:participants`.
+  * The `:send` plugin hook (DM path only).
   * Retry-receipt-driven re-distribution when a peer reports
     `:no_session` — that's the retry-receipt task.
-  * `<device-identity>` attachment alongside pkmsg envelopes — TODO when
-    `Store.Schemas.Device.serialize_identity/1` lands.
   * Reporting token (`<reporting>`). Optional for production sends; can be
     bolted on later via `MsgSecret` once we wire it.
 
@@ -51,6 +47,7 @@ defmodule Whatsmeow.Send.Group do
   require Logger
 
   alias Whatsmeow.Binary.Node
+  alias Whatsmeow.Group, as: GroupIQ
   alias Whatsmeow.Send
   alias Whatsmeow.Session
   alias Whatsmeow.Signal.Lock
@@ -73,38 +70,50 @@ defmodule Whatsmeow.Send.Group do
           | {:fanout, term()}
 
   @doc """
-  Send `text` to a group.
+  Send any `%WAWebProtobufsE2E.Message{}` to a group: text, media, reaction, poll, edit, revoke.
 
-  `group` is the group JID (`%JID{}` or string form, server must be `g.us`).
+  `group` is the group JID (`%JID{}` or string, server `g.us`). Members come from
+  `Whatsmeow.Group.get_group_info/3` (one IQ per send) unless `:participants` is
+  given; a LID-addressed group is sent with `addressing_mode="lid"`, as Go does.
 
-  Required opt:
+  Opts: `:participants` (user JIDs, skips the lookup), `:addressing_mode` (with
+  `:participants`), `:message_id`, `:registration_id`, `:bundle_timeout`,
+  `:device_timeout`. Returns `{:ok, message_id}`.
 
-  * `:participants` — list of `JID.t() | String.t()` user JIDs (the regular,
-    non-AD form). Will be resolved to AD-JIDs via `Whatsmeow.User.get_user_devices/3`.
-
-  Optional opts:
-
-  * `:registration_id` — outbound SenderKey id. Defaults to the device's.
-  * `:message_id` — override generated message id.
-  * `:bundle_timeout` — per-device PreKey bundle fetch timeout (default 5 s).
-  * `:device_timeout` — `<usync>` device-resolution timeout (default 10 s).
-
-  Returns `{:ok, message_id}` on success.
+  Mirrors `whatsmeow-main/send.go#sendGroup` and `prepareMessageNode`.
   """
-  @spec send_text(pid() | String.t(), JID.t() | String.t(), String.t(), keyword()) ::
+  @spec send_message(
+          pid() | String.t(),
+          JID.t() | String.t(),
+          WAWebProtobufsE2E.Message.t(),
+          keyword()
+        ) ::
           {:ok, String.t()} | {:error, send_error()}
-  def send_text(server, group, text, opts \\ []) when is_binary(text) do
+  def send_message(server, group, %WAWebProtobufsE2E.Message{} = message, opts \\ []) do
     with {:ok, group_jid} <- to_group_jid(group),
-         {:ok, participants} <- fetch_participants(opts),
+         {:ok, participants, mode} <- fetch_participants(server, group_jid, opts),
          {:ok, %Device{} = device} <- Session.get_device(server),
          {:ok, devices} <- resolve_devices(server, participants, device, opts) do
-      run_send(server, device, group_jid, devices, text, opts)
+      run_send(
+        server,
+        device,
+        group_jid,
+        devices,
+        message,
+        Keyword.put(opts, :addressing_mode, mode)
+      )
     end
   end
 
+  @doc "Send `text` to a group. Same opts as `send_message/4`."
+  @spec send_text(pid() | String.t(), JID.t() | String.t(), String.t(), keyword()) ::
+          {:ok, String.t()} | {:error, send_error()}
+  def send_text(server, group, text, opts \\ []) when is_binary(text),
+    do: send_message(server, group, %WAWebProtobufsE2E.Message{conversation: text}, opts)
+
   # --- Orchestration ---------------------------------------------------------
 
-  defp run_send(server, %Device{} = device, %JID{} = group_jid, devices, text, opts) do
+  defp run_send(server, %Device{} = device, %JID{} = group_jid, devices, message, opts) do
     group_id_str = JID.to_string(group_jid)
     # `Device.jid` is already a string — it is the schema's primary key. Running
     # it back through `JID.to_string/1`, which only has a `%JID{}` clause, raised
@@ -113,7 +122,8 @@ defmodule Whatsmeow.Send.Group do
     sender_id = device.jid
     sender_key_id = Keyword.get(opts, :registration_id, device.registration_id || 0)
 
-    body_plaintext = Send.build_e2e_text_message(text)
+    body_plaintext = message |> WAWebProtobufsE2E.Message.encode() |> IO.iodata_to_binary()
+    msg_type = Send.message_type(message)
 
     # Load, encrypt, and store the sender key as one atomic step. The fanout
     # below waits on prekey-bundle IQs, so leaving the store until after it (as
@@ -132,26 +142,30 @@ defmodule Whatsmeow.Send.Group do
 
     skdm_plaintext = build_skdm_plaintext(group_id_str, gs2)
 
+    hide = hide_attrs(msg_type, message)
+
     with {:ok, participant_nodes, include_identity?} <-
-           fanout_skdm(server, device, devices, skdm_plaintext, opts) do
+           fanout_skdm(server, device, devices, skdm_plaintext, hide, opts) do
       msg_id = Keyword.get_lazy(opts, :message_id, &Send.generate_message_id/0)
       phash = participant_list_hash_v2(devices)
 
       node =
-        build_group_message_node(
-          group_jid,
-          msg_id,
-          phash,
-          participant_nodes,
-          body_envelope,
-          include_identity?
-        )
+        build_message_node(%{
+          group: group_jid,
+          id: msg_id,
+          phash: phash,
+          participants: participant_nodes,
+          skmsg: body_envelope,
+          message: message,
+          identity: include_identity? && device,
+          addressing_mode: Keyword.get(opts, :addressing_mode)
+        })
 
       case Session.send_node(server, node) do
         :ok ->
           # Both the sender key and the per-device 1:1 sessions are already
           # stored, each inside the lock it was encrypted under.
-          _ = Whatsmeow.Retry.RecentCache.put(group_id_str, msg_id, body_plaintext, "text")
+          _ = Whatsmeow.Retry.RecentCache.put(group_id_str, msg_id, body_plaintext, msg_type)
           {:ok, msg_id}
 
         {:error, reason} ->
@@ -188,7 +202,7 @@ defmodule Whatsmeow.Send.Group do
 
   # --- Fanout ----------------------------------------------------------------
 
-  defp fanout_skdm(server, %Device{} = device, devices, skdm_plaintext, opts) do
+  defp fanout_skdm(server, %Device{} = device, devices, skdm_plaintext, enc_attrs, opts) do
     # Same fanout shape as DM (`Whatsmeow.Send.parallel_fanout/2`) but
     # we also need the *error* list so we can surface `{:fanout, errs}`
     # when zero devices encrypted — group sends to a moribund group
@@ -208,7 +222,7 @@ defmodule Whatsmeow.Send.Group do
       |> Enum.reduce({[], [], false}, fn
         {:ok, {%JID{} = ad_jid, {:ok, envelope, enc_type, _new_sess}}},
         {nodes_acc, errs_acc, pkmsg?} ->
-          participant = build_participant_node(ad_jid, envelope, enc_type)
+          participant = build_participant_node(ad_jid, envelope, enc_type, enc_attrs)
           {[participant | nodes_acc], errs_acc, pkmsg? or enc_type == "pkmsg"}
 
         {:ok, {%JID{} = ad_jid, {:error, reason}}}, {nodes_acc, errs_acc, pkmsg?} ->
@@ -235,45 +249,98 @@ defmodule Whatsmeow.Send.Group do
     end
   end
 
-  defp build_participant_node(%JID{} = ad_jid, envelope, enc_type)
+  defp build_participant_node(%JID{} = ad_jid, envelope, enc_type, enc_attrs)
        when enc_type in ["msg", "pkmsg"] do
     Node.new(
       "to",
       %{"jid" => ad_jid},
-      [Node.new("enc", %{"v" => "2", "type" => enc_type}, envelope)]
+      [Node.new("enc", Map.merge(enc_attrs, %{"v" => "2", "type" => enc_type}), envelope)]
     )
   end
 
+  # Go's `prepareMessageNode` (`send.go:1206-1212`): an edit, a reaction or a poll
+  # vote tells members to stay silent if they cannot decrypt. In a group only the
+  # per-device SKDM envelopes carry it; `mediatype` goes on the skmsg instead.
+  defp hide_attrs(msg_type, message),
+    do: Map.take(Send.enc_attrs(msg_type, message, Send.edit_attribute(message)), ["decrypt-fail"])
+
   # --- Outer <message> node --------------------------------------------------
 
-  defp build_group_message_node(
-         %JID{} = group_jid,
-         msg_id,
-         phash,
-         participant_nodes,
-         body_envelope,
-         _include_identity?
-       ) do
-    attrs = %{
-      "id" => msg_id,
-      "type" => "text",
-      "to" => group_jid,
-      "phash" => phash
-    }
+  @doc false
+  # The outer `<message>`: Go's `prepareMessageNode` + `getMessageContent` + the
+  # skmsg `sendGroup` appends (`send.go:813-823`, `1194-1232`). Public for tests.
+  @spec build_message_node(map()) :: Node.t()
+  def build_message_node(%{group: %JID{} = group_jid, message: message} = n) do
+    msg_type = Send.message_type(message)
 
-    skmsg_node = Node.new("enc", %{"v" => "2", "type" => "skmsg"}, body_envelope)
-    participants_node = Node.new("participants", %{}, participant_nodes)
+    attrs =
+      %{"id" => n.id, "type" => msg_type, "to" => group_jid, "phash" => n.phash}
+      |> put_if("addressing_mode", n[:addressing_mode])
+      |> put_if("edit", Send.edit_attribute(message))
 
-    Node.new("message", attrs, [participants_node, skmsg_node])
+    skmsg_attrs = put_if(%{"v" => "2", "type" => "skmsg"}, "mediatype", media_type(message))
+
+    identity = if n[:identity], do: [Send.device_identity_node(n.identity)], else: []
+
+    children =
+      [Node.new("participants", %{}, n.participants)] ++
+        identity ++
+        Send.declaration_nodes(msg_type, message) ++
+        [Node.new("enc", skmsg_attrs, n.skmsg)]
+
+    Node.new("message", attrs, children)
   end
+
+  defp put_if(map, _key, nil), do: map
+  defp put_if(map, key, value), do: Map.put(map, key, value)
+
+  # Go's `getMediaTypeFromMessage` (`send.go:950-991`), in full: on a group it
+  # names the skmsg. (The DM path keeps its narrower list; see `Send.enc_attrs/3`.)
+  @media_fields [
+    imageMessage: "image",
+    stickerMessage: "sticker",
+    documentMessage: "document",
+    contactMessage: "vcard",
+    contactsArrayMessage: "contact_array",
+    listMessage: "list",
+    listResponseMessage: "list_response",
+    buttonsResponseMessage: "buttons_response",
+    orderMessage: "order",
+    productMessage: "product",
+    interactiveResponseMessage: "native_flow_response"
+  ]
+
+  defp media_type(%WAWebProtobufsE2E.Message{} = msg), do: msg |> Send.unwrap_for_type() |> kind()
+
+  defp kind(%{extendedTextMessage: %{title: t}}) when not is_nil(t), do: "url"
+  defp kind(%{audioMessage: %{PTT: true}}), do: "ptt"
+  defp kind(%{audioMessage: a}) when not is_nil(a), do: "audio"
+  defp kind(%{videoMessage: %{gifPlayback: true}}), do: "gif"
+  defp kind(%{videoMessage: v}) when not is_nil(v), do: "video"
+
+  defp kind(msg),
+    do: Enum.find_value(@media_fields, fn {field, name} -> Map.get(msg, field) && name end)
 
   # --- Participants ----------------------------------------------------------
 
-  defp fetch_participants(opts) do
-    case Keyword.get(opts, :participants) do
-      [] -> {:error, :no_participants}
-      nil -> {:error, :no_participants}
-      list when is_list(list) -> {:ok, list}
+  defp fetch_participants(server, group_jid, opts) do
+    case Keyword.fetch(opts, :participants) do
+      {:ok, [_ | _] = list} -> {:ok, list, Keyword.get(opts, :addressing_mode)}
+      {:ok, _} -> {:error, :no_participants}
+      :error -> members(server, group_jid, opts)
+    end
+  end
+
+  defp members(server, group_jid, opts) do
+    case GroupIQ.get_group_info(server, group_jid, opts) do
+      {:ok, %GroupIQ.Info{participants: [_ | _] = ps, addressing_mode: mode}} ->
+        {:ok, Enum.map(ps, & &1.jid), mode}
+
+      {:ok, %GroupIQ.Info{}} ->
+        {:error, :no_participants}
+
+      {:error, _} = err ->
+        err
     end
   end
 
