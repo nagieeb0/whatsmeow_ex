@@ -27,6 +27,8 @@ defmodule Whatsmeow do
   `.claude/plans/i-want-to-make-mellow-badger.md` for architecture rationale.
   """
 
+  alias Whatsmeow.Types.JID
+
   @typedoc "A device record persisted in the store."
   @type device :: struct()
 
@@ -325,10 +327,43 @@ defmodule Whatsmeow do
           keyword()
         ) :: {:ok, String.t()} | {:error, term()}
   def send_poll_vote(session, %{chat: chat} = poll, option_names, opts \\ []) do
+    # Go's `EncryptPollVote` (`msgsecret.go:429`) votes as our LID unless the poll came from a
+    # phone-number JID; the voter is half of the key, so the wrong one is an unreadable vote.
     with {:ok, device} <- Whatsmeow.Session.get_device(session),
-         {:ok, vote} <- Whatsmeow.Content.poll_vote(device.jid, poll, option_names) do
+         voter = poll_voter(device, poll),
+         {:ok, vote} <- Whatsmeow.Content.poll_vote(device.jid, poll, option_names, voter) do
       send_message(session, chat, vote, opts)
     end
+  end
+
+  # Hashes, not names: match them with `Whatsmeow.MsgSecret.hash_poll_options/1` of the options.
+  @doc "Decrypt the vote carried by an inbound poll-update message: `{:ok, selected_option_hashes}`."
+  @spec decrypt_poll_vote(session | String.t(), Whatsmeow.Types.Message.t()) ::
+          {:ok, [binary()]} | {:error, term()}
+  def decrypt_poll_vote(session, %Whatsmeow.Types.Message{} = msg) do
+    with {:ok, %{jid: our_jid} = device} when is_binary(our_jid) <-
+           Whatsmeow.Session.get_device(session) do
+      own_ids = Enum.flat_map([our_jid, device.lid], &non_ad_string/1)
+
+      Whatsmeow.MsgSecret.decrypt_vote(our_jid, own_ids, msg)
+    end
+  end
+
+  defp non_ad_string(jid) do
+    case Whatsmeow.Send.to_jid(jid) do
+      {:ok, j} -> [j |> JID.to_non_ad() |> JID.to_string()]
+      _ -> []
+    end
+  end
+
+  defp poll_voter(%{lid: lid, jid: jid}, %{sender: sender}) do
+    pn_poll? =
+      case Whatsmeow.Send.to_jid(sender) do
+        {:ok, %{server: "s.whatsapp.net"}} -> true
+        _ -> false
+      end
+
+    if pn_poll? or lid in [nil, ""], do: jid, else: lid
   end
 
   @doc """

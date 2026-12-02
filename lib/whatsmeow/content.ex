@@ -391,9 +391,14 @@ defmodule Whatsmeow.Content do
 
   Ports Go's `BuildPollVote` / `EncryptPollVote` (`msgsecret.go`).
   """
-  @spec poll_vote(String.t(), %{chat: jid(), sender: jid(), id: String.t()}, [String.t()]) ::
+  @spec poll_vote(
+          String.t(),
+          %{chat: jid(), sender: jid(), id: String.t()},
+          [String.t()],
+          String.t() | nil
+        ) ::
           {:ok, message()} | {:error, term()}
-  def poll_vote(our_jid, %{chat: chat, sender: sender, id: poll_id}, option_names)
+  def poll_vote(our_jid, %{chat: chat, sender: sender, id: poll_id}, option_names, voter \\ nil)
       when is_binary(our_jid) and is_binary(poll_id) and is_list(option_names) do
     chat_s = to_jid_string(chat)
     sender_s = to_jid_string(sender) || chat_s
@@ -410,7 +415,7 @@ defmodule Whatsmeow.Content do
         {ciphertext, iv} =
           Whatsmeow.MsgSecret.encrypt(
             :poll_vote,
-            our_jid,
+            voter || our_jid,
             poll_id,
             sender_s,
             secret,
@@ -429,6 +434,22 @@ defmodule Whatsmeow.Content do
       :not_found ->
         {:error, :no_message_secret}
     end
+  end
+
+  # Tapping a list row or a plain button is answered with quoted text: `text(label) |> reply(key)`.
+  # A template quick reply has its own payload (`index` is 1-based, as shown). Compose with
+  # `reply/3` to point it at the template message. Same shapes as the reference CLI's `send select`.
+  @doc "The reply to a template quick-reply button: selected id, its label, 1-based position."
+  @spec template_reply(String.t(), String.t(), pos_integer()) :: message()
+  def template_reply(selected_id, label, index)
+      when is_binary(selected_id) and is_binary(label) and is_integer(index) and index >= 1 do
+    %WAWebProtobufsE2E.Message{
+      templateButtonReplyMessage: %WAWebProtobufsE2E.TemplateButtonReplyMessage{
+        selectedID: selected_id,
+        selectedDisplayText: label,
+        selectedIndex: index - 1
+      }
+    }
   end
 
   # --- Wrappers / composition ------------------------------------------------
@@ -551,7 +572,8 @@ defmodule Whatsmeow.Content do
     :contactsArrayMessage,
     :groupInviteMessage,
     :eventMessage,
-    :pollCreationMessage
+    :pollCreationMessage,
+    :templateButtonReplyMessage
   ]
 
   defp content_field(%WAWebProtobufsE2E.Message{} = msg) do

@@ -1130,8 +1130,8 @@ Audited 2026-12-02 against every `wacli` (Go whatsmeow) command. Status: ✅ cal
 | `messages forward` (DM) | `Content.forwarded` → `send_message/4` | ✅ |
 | `send poll` | `Whatsmeow.send_poll/6` (DM or group; our secret kept for the votes) | ✅ |
 | `poll vote` | `Whatsmeow.send_poll_vote/4` | ✅ |
-| `poll show` (tally votes) | `MsgSecret.decrypt_poll_vote` exists, not wired to an inbound event; `MsgSecret.Store` is Postgres-only, so DETS hosts keep no secrets | 🟡 |
-| `send select` (button / list reply) | type routing in `Send`; no builder | ❌ |
+| `poll show` (tally votes) | `Whatsmeow.decrypt_poll_vote/2` on an inbound poll-update message (Go `DecryptPollVote`; secrets now kept under DETS too); match hashes with `MsgSecret.hash_poll_options/1` | ✅ (decrypt pinned to a Go-sealed vote) |
+| `send select` (button / list reply) | list row / button: `Content.text(label) \|> Content.reply(key)`; template quick reply: `Content.template_reply/3 \|> Content.reply(key)` | ✅ |
 | anything to a group (text, file, react, poll, edit, revoke) | `send_message/4` and every `send_*` route `@g.us` to `Send.Group.send_message/4`: members looked up per send, LID groups get `addressing_mode="lid"` | ✅ (not yet exercised live; no member cache) |
 | `send status` (text / image / video) | `Status.send/3` + `Status.text/2`; media via `Send.send_image(s, "status@broadcast", …, participants:)`. Recipients: `recipients:` or the status-privacy whitelist (`Status.get_privacy/1`); our own JID added | ✅ (not yet exercised live) |
 | `presence typing` / `paused` / `subscribe` | `Presence.send_chat_state/3` · `Presence.subscribe/2` | ✅ |
