@@ -449,6 +449,8 @@ defmodule Whatsmeow do
   @doc "Resolve the device list for `jids`. Cached — see `Whatsmeow.User.DeviceCache`."
   defdelegate get_user_devices(session, jids, opts \\ []), to: Whatsmeow.User
 
+  # The topic `Whatsmeow.Notifications.broadcast/2` publishes on. It was "whatsmeow:device:<id>",
+  # which nothing broadcast to, so `subscribe/1` (the README's Quick Start) received no event at all.
   @doc false
-  def topic_for(device_id), do: "whatsmeow:device:" <> device_id
+  def topic_for(device_id), do: "device:" <> device_id
 end
