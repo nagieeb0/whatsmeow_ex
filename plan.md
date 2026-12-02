@@ -40,7 +40,7 @@ For integration, cost estimates (incl. 100K-account RAM/CPU), CLI QR flow, and a
 | 9 Send/Recv | ✅ Done | Inbound pkmsg/msg/skmsg decrypt in Session → `%Events.Message{}` + per-attachment `%Events.MediaMessage{}`; outbound `Whatsmeow.Send.{send_text, send_image, send_video, send_audio, send_voice, send_document}` with first-contact bundle fetch + steady-state ratchet advance; PreKey auto-upload on every login; Signal session + sender-key persistence to Postgres. |
 | 10 Media | ✅ Done | Upload + Download + Conn cache + Finch streaming helpers |
 | 11 AppState | ✅ Done | LTHash + Keys + Hash + Encode + Decode + Recovery |
-| 12 Groups | 🚧 Inbound done | Group decrypt (`skmsg`) via `GroupSession` + `GroupDecrypt` — XEdDSA signature verify, chain-key advance, skipped-key cache, SKDM auto-seed from inbound 1:1. Outbound group send + live participant management still missing. |
+| 12 Groups | 🚧 Inbound done | Group decrypt (`skmsg`) via `GroupSession` + `GroupDecrypt` — XEdDSA signature verify, chain-key advance, skipped-key cache, SKDM auto-seed from inbound 1:1. Outbound group **text** send landed (`Send.Group.send_text/4`, caller passes members); other group payloads and live participant management open — GUIDE §18. |
 | 13 Argo etc | ✅ Mostly done | Argo varint/label/wire/self-describing codec + QueryID store; Armadillo envelope codec |
 | 14 Polish | 🚧 Examples ready | README rewrite, Livebook notebook, echo bot scaffold, ExDoc groups updated |
 | 15 Fleet hardening | ✅ Done | Registry partitions, per-device persona + HistorySyncConfig parity, signal_cache dead-code removed, WAVersion.Refresher supervisor child, all_topic firehose off by default, cold-start jitter, idle-session memory benchmark (2.7 KB/session BEAM-only measured) |
@@ -293,14 +293,7 @@ For integration, cost estimates (incl. 100K-account RAM/CPU), CLI QR flow, and a
 8. ~~Vendor the libsignal `SignalMessage` + `PreKeySignalMessage` protos~~ ✅ landed (`Whatsmeow.Signal.Wire`).
 9. ~~Inbound Signal decrypt — first-contact `pkmsg` path~~ ✅ **landed AND live-verified** (`Whatsmeow.Signal.WireDecrypt.decrypt_prekey_envelope/4`).
 
-**Open items (the next session of work):**
-
-10. **Outbound group send (`<enc type="skmsg">`).** The inbound path is in (XEdDSA verify + chain advance + SKDM auto-seed). The outbound path needs: (a) `Whatsmeow.Send.send_text_to_group/3` that fans out the WaE2E payload to all member devices via `WireEncrypt.encrypt_signal_envelope/4` for the SKDM (one `<enc type="msg">` per member device carrying our `SenderKeyDistributionMessage`) AND a single `<enc type="skmsg">` for the body encrypted with `GroupDecrypt.encrypt_envelope/2`; (b) per-group SenderKey state cache so we don't re-distribute on every send; (c) `<usync>` member discovery to find every device JID in the group. `GroupDecrypt.encrypt_envelope/2` is already implemented and tested for outbound use — only the `<message>` framing + member fanout is missing.
-11. **`mix dialyzer` clean.** Likely needs hours of `@spec` work across ~100 modules.
-12. **Live group create / participant management / invite.** IQ builders exist (`Whatsmeow.Group`); the request/reply choreography against the server isn't wired.
-13. **History sync replay** — schemas + `AppState.Recovery` are in tree; the trigger that drives a 5 000+ patch first-sync against server-reported hash isn't.
-14. **`signal-cli` cross-validator in CI** — would lock our libsignal-wire format byte-for-byte against the reference implementation.
-15. **Smoke task auto-reconnect** — `mix whatsmeow.smoke` currently exits on the post-success server rotation. Real apps use the supervised `Whatsmeow.Session` (which auto-reconnects with backoff); the tool just needs the same loop.
+**Open items:** the command-by-command status against wacli is GUIDE.md §18 (audited 2026-12-02); the order of work is PARITY-PLAN.md.
 
 **Cannot be completed without external steps:**
 - Live group create / participant management / SenderKey distribution — needs a paired sandbox account
