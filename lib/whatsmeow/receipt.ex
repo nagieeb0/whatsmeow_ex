@@ -41,6 +41,8 @@ defmodule Whatsmeow.Receipt do
       message_ids: Enum.reject(ids, &is_nil/1),
       from: parse_jid(Node.attr(node, "from")),
       participant: parse_jid(Node.attr(node, "participant")),
+      recipient: optional_jid(Node.attr(node, "recipient")),
+      retry: retry_meta(Node.get_child(node, "retry")),
       timestamp: DateTime.utc_now()
     }
   end
@@ -259,6 +261,19 @@ defmodule Whatsmeow.Receipt do
   defp maybe_put(map, key, val), do: Map.put(map, key, val)
 
   defp drop_nils(map), do: Map.reject(map, fn {_, v} -> is_nil(v) end)
+
+  defp retry_meta(%Node{} = r), do: %{t: Node.attr(r, "t"), count: Node.attr(r, "count")}
+  defp retry_meta(_), do: nil
+
+  defp optional_jid(nil), do: nil
+  defp optional_jid(%JID{} = j), do: j
+
+  defp optional_jid(s) when is_binary(s) do
+    case JID.parse(s) do
+      {:ok, j} -> j
+      _ -> nil
+    end
+  end
 
   defp parse_jid(nil), do: %JID{server: ""}
   defp parse_jid(s) when is_binary(s), do: JID.parse!(s)

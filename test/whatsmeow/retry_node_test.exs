@@ -53,4 +53,46 @@ defmodule Whatsmeow.RetryNodeTest do
     assert node.attrs["to"] == peer
     assert Enum.map(node.content, & &1.tag) == ["enc", "device-identity"]
   end
+
+  test "the receipt's <retry t count> and recipient are parsed" do
+    node =
+      Node.new(
+        "receipt",
+        %{
+          "id" => "M3",
+          "type" => "retry",
+          "from" => "132680784040127@lid",
+          "recipient" => "184142562087139@lid"
+        },
+        [
+          Node.new("retry", %{"id" => "M3", "t" => "1796226120", "count" => "2", "v" => "1"}, nil)
+        ]
+      )
+
+    r = Whatsmeow.Receipt.from_node("dev", node)
+    assert r.retry == %{t: "1796226120", count: "2"}
+    assert r.recipient == JID.parse!("184142562087139@lid")
+  end
+
+  test "the reply carries the original t, the real count and the receipt's recipient" do
+    own_phone = JID.parse!("132680784040127@lid")
+    lid_chat = JID.parse!("184142562087139@lid")
+    meta = %{t: "1796226120", count: "2", recipient: lid_chat}
+
+    node =
+      Send.build_retry_message_node(
+        own_phone,
+        @chat,
+        "M4",
+        "ENV",
+        "msg",
+        @device,
+        "poll",
+        nil,
+        meta
+      )
+
+    assert %{"t" => "1796226120", "recipient" => ^lid_chat} = node.attrs
+    assert [%Node{tag: "enc", attrs: %{"count" => "2"}} | _] = node.content
+  end
 end

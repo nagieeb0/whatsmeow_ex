@@ -1847,7 +1847,7 @@ defmodule Whatsmeow.Send do
 
   Mirrors Go's `handleRetryReceipt` (`whatsmeow-main/retry.go`).
   """
-  def answer_retry(server, %Device{} = device, device_id, %JID{} = from, msg_id) do
+  def answer_retry(server, %Device{} = device, device_id, %JID{} = from, msg_id, meta \\ %{}) do
     with :not_found <- RecentCache.get(Address.session_key(JID.to_non_ad(from)), msg_id),
          :not_found <- RecentCache.get_by_id(msg_id) do
       Logger.warning(
@@ -1860,7 +1860,7 @@ defmodule Whatsmeow.Send do
       {:ok, %{to_jid: peer, plaintext: plaintext, msg_type: msg_type}} ->
         peer_jid = parse_peer(peer, from)
         plaintext = retry_payload(device, from, peer_jid, plaintext, msg_type)
-        resend_to_device(server, device, from, peer_jid, plaintext, msg_type, msg_id)
+        resend_to_device(server, device, from, peer_jid, plaintext, msg_type, msg_id, meta)
     end
   end
 
@@ -1933,9 +1933,13 @@ defmodule Whatsmeow.Send do
           String.t(),
           Device.t(),
           String.t(),
-          term()
+          term(),
+          map()
         ) ::
           Node.t()
+  # `meta` is the receipt's `<retry t count>` and `recipient`: Go sends the ORIGINAL message's `t`
+  # and the real attempt (`retry.go:212-216`). Live, a reply stamped with the current time was
+  # accepted and never delivered: the server matches the resend to the original by it.
   def build_retry_message_node(
         %JID{} = asker,
         %JID{} = chat,
@@ -1944,29 +1948,39 @@ defmodule Whatsmeow.Send do
         enc_type,
         device,
         msg_type,
-        message
+        message,
+        meta \\ %{}
       ) do
     attrs =
       %{
         "to" => asker,
         "type" => msg_type,
         "id" => msg_id,
-        "t" => Integer.to_string(System.os_time(:second)),
+        "t" => meta[:t] || Integer.to_string(System.os_time(:second)),
         "device_fanout" => "false"
       }
       |> then(fn a ->
-        if own_user?(device, asker) and not own_user?(device, chat),
-          do: Map.put(a, "recipient", JID.to_non_ad(chat)),
-          else: a
+        cond do
+          meta[:recipient] ->
+            Map.put(a, "recipient", meta[:recipient])
+
+          own_user?(device, asker) and not own_user?(device, chat) ->
+            Map.put(a, "recipient", JID.to_non_ad(chat))
+
+          true ->
+            a
+        end
       end)
 
-    enc = Node.new("enc", %{"v" => "2", "type" => enc_type, "count" => "1"}, envelope)
+    enc =
+      Node.new("enc", %{"v" => "2", "type" => enc_type, "count" => meta[:count] || "1"}, envelope)
+
     identity = if enc_type == "pkmsg", do: [device_identity_node(device)], else: []
 
     Node.new("message", attrs, [enc | identity] ++ declaration_nodes(msg_type, message))
   end
 
-  defp resend_to_device(server, device, from, peer_jid, plaintext, msg_type, msg_id) do
+  defp resend_to_device(server, device, from, peer_jid, plaintext, msg_type, msg_id, meta) do
     Logger.info(
       "[whatsmeow] answering a retry receipt id=#{msg_id} device=#{JID.to_string(from)}",
       device_id: device.jid
@@ -2001,7 +2015,8 @@ defmodule Whatsmeow.Send do
             enc_type,
             device,
             msg_type,
-            decoded(plaintext)
+            decoded(plaintext),
+            meta
           )
 
         Session.send_node(server, node)
