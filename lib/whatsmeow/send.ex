@@ -1085,7 +1085,6 @@ defmodule Whatsmeow.Send do
         {:ok, msg_id}
       else
         {:error, reason} -> {:error, {:transport, reason}}
-        other -> other
       end
     end
   end
