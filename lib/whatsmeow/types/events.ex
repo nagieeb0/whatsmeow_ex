@@ -243,6 +243,37 @@ defmodule Whatsmeow.Types.Events do
     @type t :: %__MODULE__{device_id: String.t(), reason: term(), notification: struct() | nil}
   end
 
+  defmodule AppStateMutation do
+    @moduledoc """
+    One app-state change made on another device (or echoed back from ours): mute, pin, archive,
+    read, star, contact name, push name… `index` names it (`["mute", jid]`), `action` holds the
+    `SyncActionValue`. `full_sync?` is true while replaying a whole collection.
+    """
+    defstruct [:device_id, :collection, :operation, :index, :action, :version, :full_sync?]
+
+    @type t :: %__MODULE__{
+            device_id: String.t(),
+            collection: String.t(),
+            operation: :set | :remove,
+            index: [String.t()],
+            action: struct() | nil,
+            version: integer() | nil,
+            full_sync?: boolean()
+          }
+  end
+
+  defmodule AppStateSyncComplete do
+    @moduledoc "A collection finished syncing; `version` is where it now stands."
+    defstruct [:device_id, :collection, :version, :full_sync?]
+
+    @type t :: %__MODULE__{
+            device_id: String.t(),
+            collection: String.t(),
+            version: non_neg_integer(),
+            full_sync?: boolean()
+          }
+  end
+
   defmodule SendRejected do
     @moduledoc """
     The server accepted an outbound stanza on the socket but the application

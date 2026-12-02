@@ -1136,10 +1136,10 @@ Audited 2026-12-02 against every `wacli` (Go whatsmeow) command. Status: ✅ cal
 | `send status` | — (`status@broadcast` send) | ❌ |
 | `presence typing` / `paused` / `subscribe` | `Presence.send_chat_state/3` · `Presence.subscribe/2` | ✅ |
 | `chats mark-read` (receipts) | `Whatsmeow.mark_read/4` (ids, `sender:` in groups); auto read receipt on inbound unless `:send_read_receipts` is false. The chat-level unread flag is app state | ✅ receipts |
-| `chats archive/unarchive/pin/unpin/mute/unmute/mark-unread` | needs app-state write | ❌ |
-| `messages delete` (for me) · `starred` | needs app-state write | ❌ |
-| `contacts save` · `profile set-name` | needs app-state write | ❌ |
-| app-state **read** (other devices' archive / pin / mute / names) | `AppState.Sync.fetch_patches` + `Decode` + `LTHash`; sync keys from the phone (`APP_STATE_SYNC_KEY_SHARE`) are never stored, no per-collection version/hash state, no `server_sync` trigger | 🟡 codec only |
+| `chats archive/unarchive/pin/unpin/mute/unmute/mark-read/mark-unread` | `AppState.send_patch(s, AppState.Actions.archive/pin/mute/mark_chat_read(...))` | ✅ (encoder cross-checked against Go; not yet exercised live) |
+| `messages delete` (for me) · star | `Actions.delete_for_me/2` · `Actions.star/5` | ✅ (listing starred messages is ➖) |
+| `contacts save` · `profile set-name` | `Actions.save_contact/4` · `Actions.push_name/1` | ✅ |
+| app-state **read** (other devices' archive / pin / mute / names) | phone's key share stored (`AppState.Store`, DETS or Postgres), `AppState.sync/3` (snapshot + patches, every MAC checked), triggered by key share, `server_sync` and login; missing keys requested from the phone; `%Events.AppStateMutation{}` per change | ✅ (decoder pinned to Go-made bytes; not yet exercised live; no 429 backoff) |
 | `contacts check` · `resolve` | `User.is_on_whatsapp/2` · `User.resolve_lid` / `LidMap` | ✅ |
 | `profile get-about` / `set-about` | — (`<iq xmlns="status">`) | ❌ |
 | `profile picture-info` / `set-picture` / `remove-picture` | — (`w:profile:picture`) | ❌ |

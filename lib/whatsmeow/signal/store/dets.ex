@@ -34,8 +34,8 @@ defmodule Whatsmeow.Signal.Store.DETS do
   process can still interleave on the same record. One quiet bot is fine; a busy
   one, or a cluster, is not. Use Postgres there.
 
-  The rest of the library's state — the device record, app-state, contacts, chat
-  settings — still requires the Repo. This adapter covers the Signal layer only.
+  App-state keys, versions and MACs (`Whatsmeow.AppState.Store`) also live here, in
+  `whatsmeow_dets_app_state`. Contacts and chat settings still require the Repo.
   """
 
   require Logger
@@ -226,13 +226,20 @@ defmodule Whatsmeow.Signal.Store.DETS do
   @doc "Close every open table. Call on shutdown, or between tests."
   @spec close() :: :ok
   def close do
-    Enum.each([@sessions, @sender_keys, @identities, @prekeys], fn table ->
-      case :dets.info(table) do
-        :undefined -> :ok
-        _ -> :dets.close(table)
+    Enum.each(
+      [@sessions, @sender_keys, @identities, @prekeys, :whatsmeow_dets_app_state],
+      fn table ->
+        case :dets.info(table) do
+          :undefined -> :ok
+          _ -> :dets.close(table)
+        end
       end
-    end)
+    )
   end
+
+  @doc "Open (once) a DETS table named `table` in the store directory; used by `AppState.Store`."
+  @spec open_table(atom()) :: {:ok, atom()} | {:error, term()}
+  def open_table(table) when is_atom(table), do: open(table)
 
   # --- Internals -------------------------------------------------------------
 
