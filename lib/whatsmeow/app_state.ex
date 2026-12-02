@@ -94,7 +94,8 @@ defmodule Whatsmeow.AppState do
   rescue
     e ->
       Logger.warning(
-        "[whatsmeow] #{device_id}: app-state sync of #{name} crashed: #{Exception.message(e)}"
+        "[whatsmeow] #{device_id}: app-state sync of #{name} crashed: " <>
+          Exception.format(:error, e, __STACKTRACE__)
       )
   end
 
