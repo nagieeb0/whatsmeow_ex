@@ -117,4 +117,19 @@ defmodule Whatsmeow.TestingTest do
       if fun.(), do: {:halt, true}, else: Process.sleep(10) && {:cont, false}
     end)
   end
+
+  test "a send to our own number goes to our own LID chat" do
+    device = %Whatsmeow.Store.Schemas.Device{
+      jid: "15550001111:7@s.whatsapp.net",
+      lid: "99887766:7@lid"
+    }
+
+    {:ok, session} = Testing.start_offline(device: device)
+    assert {:ok, _} = Whatsmeow.send_text(session, "15550001111@s.whatsapp.net", "note")
+    assert {:ok, _} = Whatsmeow.send_text(session, "15552223333@s.whatsapp.net", "other")
+
+    assert [%{to: self}, %{to: other}] = Testing.sent(session)
+    assert {self.user, self.server} == {"99887766", "lid"}
+    assert {other.user, other.server} == {"15552223333", "s.whatsapp.net"}
+  end
 end
