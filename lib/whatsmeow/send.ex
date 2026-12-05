@@ -40,7 +40,6 @@ defmodule Whatsmeow.Send do
           | :not_connected
           | :no_bundle
           | :invalid_peer_jid
-          | :cannot_send_to_self
           | {:bundle_error, term()}
           | {:encrypt, term()}
           | {:transport, term()}
@@ -147,8 +146,7 @@ defmodule Whatsmeow.Send do
 
   defp route(server, %JID{} = peer_jid, message, opts) do
     with {:ok, %Device{} = device} <- Session.get_device(server),
-         {:ok, our_ad_jid} <- own_identity(device, peer_jid),
-         :ok <- guard_not_self(our_ad_jid, peer_jid) do
+         {:ok, our_ad_jid} <- own_identity(device, peer_jid) do
       msg_type = Keyword.get(opts, :message_type) || message_type(message)
       do_send_dm(server, device, our_ad_jid, peer_jid, message, msg_type, opts)
     end
@@ -786,16 +784,10 @@ defmodule Whatsmeow.Send do
 
   defp own_identity(%Device{jid: jid}, %JID{}), do: parse_device_jid(jid)
 
-  # Reject sends where the peer resolves to our own user. WhatsApp Web
-  # doesn't deliver self-1:1 messages through the normal peer protocol —
-  # encrypt+send may "succeed" but the message never lands, and the
-  # persisted Signal session ends up corrupted because we encrypted to
-  # the bare user JID instead of a remote device.
-  defp guard_not_self(%JID{user: our_user}, %JID{user: their_user})
-       when our_user == their_user,
-       do: {:error, :cannot_send_to_self}
-
-  defp guard_not_self(_, _), do: :ok
+  # A send to our own number ("Message yourself") needs no special case: the
+  # fanout above already skips this device and wraps the copy for each of our
+  # other devices in a `DeviceSentMessage` naming our own chat, as Go's
+  # `encryptMessageForDevices` does (`send.go:1330-1336`, no self guard there).
 
   # --- prekey bundle fetch -----------------------------------------------
 
