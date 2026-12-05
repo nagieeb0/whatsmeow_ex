@@ -146,6 +146,7 @@ defmodule Whatsmeow.Send do
 
   defp route(server, %JID{} = peer_jid, message, opts) do
     with {:ok, %Device{} = device} <- Session.get_device(server),
+         peer_jid = own_chat(device, peer_jid),
          {:ok, our_ad_jid} <- own_identity(device, peer_jid) do
       msg_type = Keyword.get(opts, :message_type) || message_type(message)
       do_send_dm(server, device, our_ad_jid, peer_jid, message, msg_type, opts)
@@ -788,6 +789,21 @@ defmodule Whatsmeow.Send do
   # fanout above already skips this device and wraps the copy for each of our
   # other devices in a `DeviceSentMessage` naming our own chat, as Go's
   # `encryptMessageForDevices` does (`send.go:1330-1336`, no self guard there).
+
+  # Our own phone number is addressed by our LID: the phone's "Message yourself"
+  # chat lives there, and a copy sent to the phone-number address is first refused
+  # with a retry receipt from our own phone (seen live 2026-12-05).
+  defp own_chat(%Device{jid: jid, lid: lid}, %JID{server: "s.whatsapp.net", user: user} = peer)
+       when is_binary(lid) and lid != "" do
+    with {:ok, %JID{user: ^user}} <- parse_device_jid(jid),
+         {:ok, %JID{} = own_lid} <- parse_device_jid(lid) do
+      JID.to_non_ad(own_lid)
+    else
+      _ -> peer
+    end
+  end
+
+  defp own_chat(_device, peer), do: peer
 
   # --- prekey bundle fetch -----------------------------------------------
 
