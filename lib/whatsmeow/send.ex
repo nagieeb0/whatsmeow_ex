@@ -308,11 +308,16 @@ defmodule Whatsmeow.Send do
          server,
          %Device{} = device,
          %JID{} = our_ad_jid,
-         %JID{} = peer_jid,
+         %JID{} = chat,
          %WAWebProtobufsE2E.Message{} = inner_proto,
          msg_type,
          opts
        ) do
+    timeout = Keyword.get(opts, :device_timeout, 10_000)
+
+    {peer_jid, our_ad_jid} =
+      lid_addressing(device, chat, our_ad_jid, peer_lid(server, chat, timeout))
+
     plaintext =
       inner_proto |> WAWebProtobufsE2E.Message.encode() |> IO.iodata_to_binary()
 
@@ -325,8 +330,6 @@ defmodule Whatsmeow.Send do
       }
       |> WAWebProtobufsE2E.Message.encode()
       |> IO.iodata_to_binary()
-
-    timeout = Keyword.get(opts, :device_timeout, 10_000)
 
     with {:ok, all_devices} <-
            User.get_user_devices(server, [peer_jid, JID.to_non_ad(our_ad_jid)], timeout: timeout),
@@ -386,6 +389,43 @@ defmodule Whatsmeow.Send do
       end
     end
   end
+
+  # **A phone-number DM is sent to the contact's LID, as our LID.**
+  #
+  # Go's `SendMessage` (`whatsmeow-main/send.go:324-346`) swaps a `@s.whatsapp.net`
+  # destination for its LID before the fanout, so the device list, the prekey
+  # IQ and every `<to>` name `@lid` devices. The server now refuses a prekey IQ
+  # for a phone-number device (`400 bad-request`, or the device left out of a
+  # batch answer, which this file reads as `:no_bundle`), so a contact we had no
+  # session with got a message none of their devices could open. Go gates this on
+  # `LIDMigrationTimestamp`, which this library does not record; a contact the
+  # server gives no LID for, or a device paired before `device.lid` was stored,
+  # keeps the phone-number path. Peer messages never come through here.
+  @doc false
+  @spec lid_addressing(Device.t(), JID.t(), JID.t(), JID.t() | nil) :: {JID.t(), JID.t()}
+  def lid_addressing(
+        %Device{} = device,
+        %JID{server: "s.whatsapp.net"} = pn,
+        %JID{} = our_ad_jid,
+        %JID{server: "lid"} = lid
+      ) do
+    case own_identity(device, lid) do
+      {:ok, %JID{server: "lid"} = own_lid} -> {JID.to_non_ad(lid), own_lid}
+      _ -> {pn, our_ad_jid}
+    end
+  end
+
+  def lid_addressing(_device, peer, our_ad_jid, _lid), do: {peer, our_ad_jid}
+
+  # `Whatsmeow.LIDMap` first, one usync on a miss (`User.resolve_lid/3`); nil when unknown.
+  defp peer_lid(server, %JID{server: "s.whatsapp.net"} = pn, timeout) do
+    case User.resolve_lid(server, [JID.to_non_ad(pn)], timeout: timeout) do
+      {:ok, [%{lid: %JID{} = lid}]} -> lid
+      _ -> nil
+    end
+  end
+
+  defp peer_lid(_server, _peer, _timeout), do: nil
 
   # Our own other devices get the `DeviceSentMessage` wrapper; the peer's get the message.
   defp plaintext_for(%JID{user: user}, user, dsm_plaintext, _plaintext), do: dsm_plaintext
@@ -629,7 +669,7 @@ defmodule Whatsmeow.Send do
   defp attach_tctoken(%Node{} = msg_node, our_jid, %JID{} = peer_jid)
        when is_binary(our_jid) do
     with true <- Whatsmeow.PrivacyToken.eligible?(peer_jid),
-         {:ok, token} <- Whatsmeow.PrivacyToken.fetch(our_jid, peer_jid) do
+         {:ok, token} <- fetch_tctoken(our_jid, peer_jid) do
       %Node{msg_node | content: Node.children(msg_node) ++ [Node.new("tctoken", %{}, token)]}
     else
       _ -> msg_node
@@ -637,6 +677,19 @@ defmodule Whatsmeow.Send do
   end
 
   defp attach_tctoken(msg_node, _our_jid, _peer_jid), do: msg_node
+
+  # A token received before DMs went out by LID is filed under the phone number.
+  defp fetch_tctoken(our_jid, %JID{server: "lid"} = lid) do
+    with :not_found <- Whatsmeow.PrivacyToken.fetch(our_jid, lid),
+         %JID{} = pn <- Whatsmeow.LIDMap.pn_for(lid) do
+      Whatsmeow.PrivacyToken.fetch(our_jid, pn)
+    else
+      {:ok, _token} = found -> found
+      _ -> :not_found
+    end
+  end
+
+  defp fetch_tctoken(our_jid, peer_jid), do: Whatsmeow.PrivacyToken.fetch(our_jid, peer_jid)
 
   @doc false
   @spec device_identity_node(Device.t()) :: Node.t()
