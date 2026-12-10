@@ -23,6 +23,8 @@ Every command of the reference Go CLI client, mapped in [GUIDE.md §18](GUIDE.md
 - `tools/go_cross_check`: runs upstream Go whatsmeow to produce and check the app-state and poll-vote fixtures.
 
 ### Fixed
+- A DM to a phone number with no Signal session reached none of the contact's devices ("Waiting for this message"):
+  the server refuses prekeys for `@s.whatsapp.net` devices. Phone-number DMs now go to the contact's LID, as Go does.
 - App-state content MAC used op byte 2/3 instead of Go's 1/2: every real patch from the server would have failed (#8).
 - Poll votes we cast were sealed with a device-suffixed JID; no other client could read them (#11).
 - `Session.send_iq` returned `<iq type="error">` as success: prekeys were marked uploaded after a refusal, group
