@@ -64,7 +64,7 @@ defmodule Whatsmeow.Media.Download do
     with {:ok, urls} <- resolve_urls(descriptor, opts),
          {:ok, body} <- get_first(urls, opts),
          :ok <- check_size(body, opts),
-         {:ok, plain} <- decrypt(body, descriptor.media_key, normalise_kind(descriptor.kind)),
+         {:ok, plain} <- decrypt(body, descriptor[:media_key], normalise_kind(descriptor.kind)),
          :ok <- verify_sha(plain, descriptor[:file_sha256]) do
       {:ok, plain}
     end
@@ -74,9 +74,15 @@ defmodule Whatsmeow.Media.Download do
   Decrypt downloaded `ciphertext_with_mac` (the body fetched from the
   upload URL — ciphertext followed by 10-byte MAC) under `media_key`.
 
-  Returns `{:ok, plaintext}` on success.
+  Returns `{:ok, plaintext}` on success. Media with no key (a channel's) is not
+  encrypted and comes back as it is, as in Go's `downloadAndDecrypt`; the caller
+  checks it against `file_sha256`.
   """
-  @spec decrypt(binary(), binary(), media_type()) :: {:ok, binary()} | {:error, atom()}
+  @spec decrypt(binary(), binary() | nil, media_type()) :: {:ok, binary()} | {:error, atom()}
+  def decrypt(body, media_key, _media_type) when is_binary(body) and media_key in [nil, ""],
+    do: {:ok, body}
+
+  # arch: further clauses of decrypt/3, documented above.
   def decrypt(body, media_key, media_type)
       when is_binary(body) and byte_size(media_key) == 32 and is_atom(media_type) do
     if byte_size(body) <= 10 do
@@ -106,6 +112,8 @@ defmodule Whatsmeow.Media.Download do
       end
     end
   end
+
+  def decrypt(_body, _media_key, _media_type), do: {:error, :bad_media_key}
 
   # --- URL resolution -----------------------------------------------------
 

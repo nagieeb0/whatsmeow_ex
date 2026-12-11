@@ -11,6 +11,17 @@ defmodule Whatsmeow.Media.DownloadTest do
       # Voice is just PTT-flagged audio — same HKDF info, same outcome.
       assert {:ok, ^pt} = Download.decrypt(body, enc.media_key, :audio)
     end
+
+    # 2026-12-10 11:55 and 14:11: a channel (newsletter) image crashed the media task with a
+    # FunctionClauseError. Channel media has no media key: the body is the file itself.
+    test "media with no key (a channel's) is the file itself" do
+      jpeg = <<0xFF, 0xD8, 0xFF, 0xE0, 0, 16, "JFIF", 0>>
+      assert {:ok, ^jpeg} = Download.decrypt(jpeg, nil, :image)
+    end
+
+    test "a media key of the wrong size is an error, not a crash" do
+      assert {:error, :bad_media_key} = Download.decrypt("0123456789abc", <<1, 2, 3>>, :image)
+    end
   end
 
   describe "fetch_and_decrypt/2 — URL resolution" do

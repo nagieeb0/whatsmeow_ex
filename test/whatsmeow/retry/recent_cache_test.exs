@@ -52,6 +52,39 @@ defmodule Whatsmeow.Retry.RecentCacheTest do
     assert {:ok, _} = RecentCache.get("user#{last}@x", "ID#{last}")
   end
 
+  # 2026-12-10: three messages sent at 14:00 were retried by the phone at 14:04:58, 54 s after the
+  # bridge restarted, and logged "retry receipt for an unknown or expired message": never readable.
+  @tag :tmp_dir
+  test "a sent message is still answerable after the cache restarts", %{tmp_dir: dir} do
+    Application.put_env(:whatsmeow_ex, :store_dir, dir)
+    on_exit(fn -> Application.delete_env(:whatsmeow_ex, :store_dir) && restart_cache() end)
+
+    restart_cache()
+    :ok = RecentCache.put("205084872937527@lid", "3EB03830FA26E7429D991C", "plan", "text")
+
+    restart_cache()
+    assert {:ok, %{plaintext: "plan"}} = RecentCache.get_by_id("3EB03830FA26E7429D991C")
+    # Still the oldest after the restart: the first to go once the cache is full again.
+    for i <- 1..RecentCache.capacity(), do: :ok = RecentCache.put("x@lid", "NEW#{i}", "p", "text")
+    assert :not_found = RecentCache.get_by_id("3EB03830FA26E7429D991C")
+    assert {:ok, _} = RecentCache.get_by_id("NEW1")
+  end
+
+  # The supervisor restarts the cache, as a bridge restart starts it afresh.
+  defp restart_cache do
+    old = Process.whereis(RecentCache)
+    :ok = GenServer.stop(RecentCache)
+    wait_restarted(old)
+  end
+
+  defp wait_restarted(old) do
+    case Process.whereis(RecentCache) do
+      # The name is registered before `init/1` runs; `:sys.get_state/1` waits for it to finish.
+      pid when is_pid(pid) and pid != old -> :sys.get_state(pid) && :ok
+      _ -> Process.sleep(5) && wait_restarted(old)
+    end
+  end
+
   test "clear/0 wipes everything" do
     :ok = RecentCache.put("a@x", "1", "p", "text")
     :ok = RecentCache.put("b@x", "2", "p", "text")

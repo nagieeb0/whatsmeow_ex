@@ -21,16 +21,23 @@ defmodule Whatsmeow.Retry.RecentCache do
 
   ## Lifecycle
 
-  `start_link/1` is the supervisor child spec. The table is `:public, :set`
-  and stays alive for the BEAM lifetime; it does not survive a node restart.
-  That's fine — a retry-receipt for a pre-restart message will be answered
-  with a "couldn't find message" log line, which mirrors Go's behaviour
-  (`getMessageForRetry` returns nil; caller logs and gives up).
+  `start_link/1` is the supervisor child spec. The table is `:public, :set`.
+
+  With `:store_dir` configured, every entry is also written to
+  `<store_dir>/retry/recent_sent.dets` and loaded back on start, so a restart
+  does not forget what was just sent. Go's `UseRetryMessageStore` does the same
+  in its database (`retry.go` `addRecentMessage`). Without it, a phone that
+  asked for a retry seconds after a restart was told nothing and showed
+  "waiting for this message" for good (2026-12-10, three messages at 14:00,
+  restart at 14:04, retries at 14:04:58).
   """
 
   use GenServer
 
+  require Logger
+
   @table :whatsmeow_retry_recent_cache
+  @disk :whatsmeow_retry_recent_disk
   @cursor_key :__cursor__
   @default_capacity 256
 
@@ -64,6 +71,7 @@ defmodule Whatsmeow.Retry.RecentCache do
 
   * `:name` — process name (default `__MODULE__`)
   * `:capacity` — max entries before LRU eviction (default 256)
+  * `:path` — DETS file to keep entries across restarts (default: under `:store_dir`, if set)
   """
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts \\ []) do
@@ -96,18 +104,20 @@ defmodule Whatsmeow.Retry.RecentCache do
       message_id: message_id,
       plaintext: plaintext,
       msg_type: msg_type,
-      # Monotonic time: strictly increasing per call → unambiguous eviction order.
-      stored_at: System.monotonic_time()
+      # Wall clock, not monotonic time: monotonic time starts afresh with each VM, and entries
+      # loaded from the last run must stay older than new ones or they would never be evicted.
+      stored_at: System.os_time(:nanosecond)
     }
 
     case :ets.lookup(@table, key) do
       [{^key, _existing}] ->
         # Already cached — just refresh value (no LRU bump; cheap).
         true = :ets.insert(@table, {key, entry})
-        :ok
+        on_disk(&:dets.insert(&1, {key, entry}))
 
       [] ->
         true = :ets.insert(@table, {key, entry})
+        on_disk(&:dets.insert(&1, {key, entry}))
         bump_cursor_and_evict()
         :ok
     end
@@ -155,6 +165,7 @@ defmodule Whatsmeow.Retry.RecentCache do
   def clear do
     ensure_table()
     :ets.delete_all_objects(@table)
+    on_disk(&:dets.delete_all_objects/1)
     seed_cursor(@default_capacity)
     :ok
   end
@@ -176,8 +187,41 @@ defmodule Whatsmeow.Retry.RecentCache do
   def init(opts) do
     capacity = Keyword.get(opts, :capacity, @default_capacity)
     create_table()
+    open_disk(Keyword.get_lazy(opts, :path, &default_path/0))
     seed_cursor(capacity)
     {:ok, %{capacity: capacity}}
+  end
+
+  # --- Disk copy ---------------------------------------------------------------
+
+  defp default_path do
+    case Application.get_env(:whatsmeow_ex, :store_dir) do
+      dir when is_binary(dir) -> Path.join([dir, "retry", "recent_sent.dets"])
+      _ -> nil
+    end
+  end
+
+  # Loads what the previous run sent. A disk that will not open costs the
+  # restart case only; the in-memory cache works as before.
+  defp open_disk(nil), do: :ok
+
+  defp open_disk(path) do
+    File.mkdir_p!(Path.dirname(path))
+
+    case :dets.open_file(@disk, file: String.to_charlist(path), type: :set, auto_save: 1_000) do
+      {:ok, @disk} ->
+        true = :ets.from_dets(@table, @disk)
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("[whatsmeow] retry cache not kept on disk (#{path}): #{inspect(reason)}")
+    end
+  end
+
+  # The DETS table closes with its owner, this process; after that writes are memory-only.
+  defp on_disk(fun) do
+    if :dets.info(@disk, :type) == :set, do: fun.(@disk)
+    :ok
   end
 
   # --- Internals -------------------------------------------------------------
@@ -253,6 +297,7 @@ defmodule Whatsmeow.Retry.RecentCache do
     case fold do
       {_ts, %Entry{to_jid: to, message_id: id}} ->
         :ets.delete(@table, {to, id})
+        on_disk(&:dets.delete(&1, {to, id}))
 
       _ ->
         :ok
