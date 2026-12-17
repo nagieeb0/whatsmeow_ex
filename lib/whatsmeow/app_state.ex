@@ -11,14 +11,13 @@ defmodule Whatsmeow.AppState do
 
   require Logger
 
-  alias Whatsmeow.AppState.{Encode, Keys, Patches, Store, Sync}
+  alias Whatsmeow.AppState.{Actions, Encode, Keys, Patches, Store, Sync}
   alias Whatsmeow.AppState.Sync.PatchList
   alias Whatsmeow.Binary.Node
   alias Whatsmeow.Media
-  alias Whatsmeow.AppState.Actions
   alias Whatsmeow.Session
-  alias Whatsmeow.Types.JID
   alias Whatsmeow.Store.Schemas.Device
+  alias Whatsmeow.Types.JID
 
   @namespace "w:sync:app:state"
   @max_rounds 50
