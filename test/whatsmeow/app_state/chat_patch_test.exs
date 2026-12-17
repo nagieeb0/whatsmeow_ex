@@ -14,7 +14,11 @@ defmodule Whatsmeow.AppState.ChatPatchTest do
     patch = AppState.chat_patch(:archive, @pn, nil, true)
 
     assert patch.name == "regular_low"
-    assert indexes(patch) == [["archive", "201000000000@s.whatsapp.net"], ["pin_v1", "201000000000@s.whatsapp.net"]]
+
+    assert indexes(patch) == [
+             ["archive", "201000000000@s.whatsapp.net"],
+             ["pin_v1", "201000000000@s.whatsapp.net"]
+           ]
   end
 
   test "a known LID gets the same mutations in the same patch" do
