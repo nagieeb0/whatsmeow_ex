@@ -11,15 +11,53 @@ defmodule Whatsmeow.AppState do
 
   require Logger
 
-  alias Whatsmeow.AppState.{Encode, Keys, Patches, Store, Sync}
+  alias Whatsmeow.AppState.{Actions, Encode, Keys, Patches, Store, Sync}
   alias Whatsmeow.AppState.Sync.PatchList
   alias Whatsmeow.Binary.Node
   alias Whatsmeow.Media
   alias Whatsmeow.Session
   alias Whatsmeow.Store.Schemas.Device
+  alias Whatsmeow.Types.JID
 
   @namespace "w:sync:app:state"
   @max_rounds 50
+
+  # --- One chat, by phone number (what a bot's inbox needs) ---------------------------
+
+  @doc """
+  Archive (`true`) or unarchive the 1:1 chat with `phone_digits`; `:ok` once the server took it.
+  The chat may be filed under the number or, since the LID migration, under the contact's LID:
+  both are sent in one patch when `Whatsmeow.LIDMap` knows the LID.
+  """
+  @spec archive_chat(pid() | String.t(), String.t(), boolean()) :: :ok | {:error, term()}
+  def archive_chat(session, phone_digits, archive?) when is_boolean(archive?),
+    do: send_ok(session, chat_patch(:archive, pn_jid(phone_digits), lid_of(phone_digits), archive?))
+
+  @doc "Mark the 1:1 chat with `phone_digits` read (`true`) or unread; as `archive_chat/3`."
+  @spec mark_chat_as_read(pid() | String.t(), String.t(), boolean()) :: :ok | {:error, term()}
+  def mark_chat_as_read(session, phone_digits, read?) when is_boolean(read?),
+    do: send_ok(session, chat_patch(:read, pn_jid(phone_digits), lid_of(phone_digits), read?))
+
+  @doc "One patch for `action` (`:archive` | `:read`) on the chat's number and, if given, its LID."
+  @spec chat_patch(:archive | :read, JID.t(), JID.t() | nil, boolean()) :: Actions.patch()
+  def chat_patch(action, %JID{} = pn, lid, on?) do
+    build = fn jid ->
+      if action == :archive, do: Actions.archive(jid, on?), else: Actions.mark_chat_read(jid, on?)
+    end
+
+    patches = Enum.map(Enum.reject([pn, lid], &is_nil/1), build)
+    %{name: hd(patches).name, mutations: Enum.flat_map(patches, & &1.mutations)}
+  end
+
+  defp pn_jid(digits), do: JID.new(String.replace(digits, ~r/\D/, ""), JID.default_user_server())
+  defp lid_of(digits), do: digits |> pn_jid() |> Whatsmeow.LIDMap.lid_for()
+
+  defp send_ok(session, patch) do
+    case send_patch(session, patch) do
+      {:ok, _mutations} -> :ok
+      {:error, _} = err -> err
+    end
+  end
 
   # --- Background sync (what the session triggers) -----------------------------------
 
